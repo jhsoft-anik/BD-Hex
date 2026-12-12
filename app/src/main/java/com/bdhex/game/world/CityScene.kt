@@ -1,0 +1,203 @@
+package com.bdhex.game.world
+
+import kotlin.math.abs
+import kotlin.random.Random
+
+/** One GLB object placed in the city. [scale] multiplies the model loaded at its reference size. */
+data class Placed(
+  val assetPath: String,
+  val x: Float,
+  val y: Float,
+  val z: Float,
+  val yawDeg: Float,
+  val scale: Float,
+)
+
+data class CellCollider(val minX: Float, val maxX: Float, val minZ: Float, val maxZ: Float)
+
+/**
+ * Catalog entry for one city asset. [nativeW]/[nativeH]/[nativeD] are the
+ * measured raw GLB bounds; [refHeight]/[refLength] is the in-game size
+ * the model is normalized to on load (see SCALE-STANDARD.md).
+ */
+data class AssetSpec(
+  val path: String,
+  val nativeW: Float,
+  val nativeH: Float,
+  val nativeD: Float,
+  val refHeight: Float = 0f,
+  val refLength: Float = 0f,
+) {
+  val byHeight: Boolean get() = refHeight > 0f
+}
+
+/**
+ * The P1 Big City: Kenney road-tile avenues on a 16 m block grid,
+ * buildings from CityKit/KayKit/CityPack at human-accurate sizes,
+ * trees in empty plots, parked cars along avenues. Deterministic
+ * (fixed seed) so the city is identical on every launch and in tests.
+ */
+object CityScene {
+
+  const val TILE = 8f
+  const val PITCH = 16f
+  const val HALF = 192f
+
+  val specs: Map<String, AssetSpec> = listOf(
+    // Kenney road tiles (native 1x0.21x1 -> 8m tiles)
+    AssetSpec("road/grass-road.glb", 1f, 0.21f, 1f, refLength = 8f),
+    AssetSpec("road/grass-road-corner.glb", 1f, 0.21f, 1f, refLength = 8f),
+    AssetSpec("road/grass-road-crossing.glb", 1f, 0.21f, 1f, refLength = 8f),
+    AssetSpec("road/grass-road-junction.glb", 1f, 0.21f, 1f, refLength = 8f),
+    AssetSpec("road/grass-road-end.glb", 1f, 0.21f, 1f, refLength = 8f),
+    AssetSpec("road/pavement-road.glb", 1f, 0.21f, 1f, refLength = 8f),
+    AssetSpec("road/pavement-road-corner.glb", 1f, 0.21f, 1f, refLength = 8f),
+    AssetSpec("road/pavement-road-crossing.glb", 1f, 0.21f, 1f, refLength = 8f),
+    AssetSpec("road/tree.glb", 0.4f, 0.7f, 0.4f, refHeight = 6.5f),
+    AssetSpec("road/tree-pine.glb", 0.44f, 0.89f, 0.44f, refHeight = 7f),
+    // CityKit towers / blocks (native measured)
+    AssetSpec("buildings/citykit_sky_a.glb", 1.24f, 2.88f, 1.24f, refHeight = 30f),
+    AssetSpec("buildings/citykit_sky_b.glb", 1.24f, 4.48f, 1.24f, refHeight = 44f),
+    AssetSpec("buildings/citykit_sky_d.glb", 1.24f, 5.50f, 1.37f, refHeight = 50f),
+    AssetSpec("buildings/citykit_large_a.glb", 2.04f, 1.68f, 1.24f, refHeight = 16f),
+    AssetSpec("buildings/citykit_large_g.glb", 2.32f, 2.48f, 1.82f, refHeight = 20f),
+    AssetSpec("buildings/citykit_low_a.glb", 0.50f, 1.77f, 0.50f, refHeight = 14f),
+    AssetSpec("buildings/citykit_low_c.glb", 0.50f, 2.22f, 0.50f, refHeight = 17f),
+    AssetSpec("buildings/citykit_small_a.glb", 0.84f, 1.28f, 0.94f, refHeight = 9f),
+    AssetSpec("buildings/citykit_small_e.glb", 1.64f, 0.88f, 0.97f, refHeight = 7.5f),
+    // KayKit buildings (converted; native = OBJ dims x4.7 family factor)
+    AssetSpec("buildings/kaykit_building_a.glb", 2.0f, 1.65f, 2.0f, refHeight = 7.8f),
+    AssetSpec("buildings/kaykit_building_b.glb", 2.0f, 1.65f, 2.0f, refHeight = 7.8f),
+    AssetSpec("buildings/kaykit_building_c.glb", 2.0f, 2.98f, 2.0f, refHeight = 14f),
+    AssetSpec("buildings/kaykit_building_d.glb", 2.0f, 2.97f, 2.02f, refHeight = 14f),
+    AssetSpec("buildings/kaykit_building_e.glb", 2.01f, 2.35f, 2.0f, refHeight = 11f),
+    AssetSpec("buildings/kaykit_building_f.glb", 2.01f, 2.35f, 2.0f, refHeight = 11f),
+    AssetSpec("buildings/kaykit_building_g.glb", 2.01f, 2.98f, 2.0f, refHeight = 14f),
+    AssetSpec("buildings/kaykit_building_h.glb", 2.01f, 3.05f, 2.0f, refHeight = 14.3f),
+    // CityPack buildings
+    AssetSpec("buildings/pack_big.glb", 4.71f, 5.68f, 4.39f, refHeight = 12.5f),
+    AssetSpec("buildings/pack_brown.glb", 2.28f, 4.08f, 2.20f, refHeight = 9f),
+    AssetSpec("buildings/pack_green.glb", 2.42f, 3.48f, 1.34f, refHeight = 8f),
+    AssetSpec("buildings/pack_red.glb", 2.42f, 3.48f, 1.34f, refHeight = 8f),
+    AssetSpec("buildings/pack_pizza.glb", 1.33f, 3.47f, 1.34f, refHeight = 7.5f),
+    // Cars (KayKit, converted; wheels are separate named parts)
+    AssetSpec("vehicles/car_taxi.glb", 0.42f, 0.4f, 0.94f, refLength = 4.4f),
+    AssetSpec("vehicles/car_sedan.glb", 0.42f, 0.4f, 0.94f, refLength = 4.4f),
+    AssetSpec("vehicles/car_police.glb", 0.42f, 0.4f, 0.94f, refLength = 4.4f),
+  ).associateBy { it.path }
+
+  fun footprint(spec: AssetSpec, targetH: Float, yawDeg: Float): Pair<Float, Float> {
+    val s = targetH / spec.nativeH.coerceAtLeast(0.001f)
+    var w = spec.nativeW * s
+    var d = spec.nativeD * s
+    val y = ((yawDeg % 360f) + 360f) % 360f
+    if (y == 90f || y == 270f) { val t = w; w = d; d = t }
+    return w to d
+  }
+
+  val placements: List<Placed>
+  val colliders: List<CellCollider>
+
+  /** Drivable taxi spawn: x, z, yawRad (facing +Z down the central avenue). */
+  const val TAXI_START_X = 2.0f
+  const val TAXI_START_Z = 24f
+
+  init {
+    val placed = mutableListOf<Placed>()
+    val cols = mutableListOf<CellCollider>()
+    val rnd = Random(42)
+    val avenues = listOf(-192f, -128f, -64f, 0f, 64f, 128f, 192f)
+    val avenueSet = avenues.toSet()
+
+    fun roadTileAt(x: Float, z: Float, horizontal: Boolean, crossing: Boolean) {
+      val path = when {
+        crossing -> listOf("road/grass-road-crossing.glb", "road/pavement-road-crossing.glb").random(rnd)
+        else -> listOf("road/grass-road.glb", "road/pavement-road.glb").random(rnd)
+      }
+      val yaw = if (horizontal) 90f else 0f
+      // Tile native height 0.21 * 8 = 1.68m; sink so the road surface sits at y~0.02.
+      placed.add(Placed(path, x, -1.66f, z, yaw, 1f))
+    }
+
+    // Avenue tile chains (step 8m along each avenue line).
+    for (ax in avenues) {
+      var z = -HALF - 4f
+      while (z <= HALF + 4f) {
+        val atCross = avenues.any { az -> abs(z - az) < 5f }
+        roadTileAt(ax, z, horizontal = false, crossing = atCross)
+        z += TILE
+      }
+    }
+    for (az in avenues) {
+      var x = -HALF - 4f
+      while (x <= HALF + 4f) {
+        val atCross = avenues.any { ax -> abs(x - ax) < 5f }
+        if (!atCross) roadTileAt(x, az, horizontal = true, crossing = false)
+        x += TILE
+      }
+    }
+
+    val skySpecs = listOf("buildings/citykit_sky_a.glb", "buildings/citykit_sky_b.glb", "buildings/citykit_sky_d.glb")
+    val largeSpecs = listOf("buildings/citykit_large_a.glb", "buildings/citykit_large_g.glb")
+    val lowSpecs = listOf("buildings/citykit_low_a.glb", "buildings/citykit_low_c.glb")
+    val smallSpecs = listOf(
+      "buildings/citykit_small_a.glb", "buildings/citykit_small_e.glb",
+      "buildings/pack_brown.glb", "buildings/pack_green.glb", "buildings/pack_red.glb",
+      "buildings/pack_pizza.glb", "buildings/pack_big.glb",
+    )
+    val kaykitSpecs = (1..8).map { "buildings/kaykit_building_${'a' + (it - 1)}.glb" }
+    val treeSpecs = listOf("road/tree.glb", "road/tree-pine.glb")
+
+    // Building plots on the 16m block grid between avenues.
+    var gx = -HALF + PITCH * 0.5f
+    while (gx <= HALF) {
+      var gz = -HALF + PITCH * 0.5f
+      while (gz <= HALF) {
+        val nearVerticalRoad = avenues.any { abs(gx - it) < 13f }
+        val nearHorizontalRoad = avenues.any { abs(gz - it) < 13f }
+        if (!nearVerticalRoad && !nearHorizontalRoad) {
+          val distC = kotlin.math.hypot(gx.toDouble(), gz.toDouble()).toFloat()
+          val roll = rnd.nextFloat()
+          if (roll < 0.72f) {
+            val path = when {
+              distC < 75f && rnd.nextFloat() < 0.55f -> skySpecs.random(rnd)
+              distC < 110f && rnd.nextFloat() < 0.5f -> largeSpecs.random(rnd)
+              distC < 150f && rnd.nextFloat() < 0.45f -> (lowSpecs + kaykitSpecs).random(rnd)
+              else -> (smallSpecs + kaykitSpecs).random(rnd)
+            }
+            val spec = specs[path]
+            if (spec != null) {
+              val yawDeg = (rnd.nextInt(4) * 90).toFloat()
+              val targetH = spec.refHeight * (0.85f + rnd.nextFloat() * 0.35f)
+              val (fw, fd) = footprint(spec, targetH, yawDeg)
+              placed.add(Placed(path, gx, 0f, gz, yawDeg, targetH / spec.refHeight))
+              cols.add(CellCollider(gx - fw / 2, gx + fw / 2, gz - fd / 2, gz + fd / 2))
+            }
+          } else if (roll < 0.88f) {
+            val treePath = treeSpecs.random(rnd)
+            val jitter = 0.85f + rnd.nextFloat() * 0.4f
+            placed.add(Placed(treePath, gx, 0f, gz, rnd.nextFloat() * 360f, jitter))
+            cols.add(CellCollider(gx - 0.4f, gx + 0.4f, gz - 0.4f, gz + 0.4f))
+          }
+        }
+        gz += PITCH
+      }
+      gx += PITCH
+    }
+
+    // Parked KayKit cars along the central avenue edges.
+    val parkedCars = listOf(
+      Triple("vehicles/car_sedan.glb", -2.6f to 60f, 0f),
+      Triple("vehicles/car_police.glb", 2.6f to -44f, 180f),
+      Triple("vehicles/car_sedan.glb", -2.6f to -96f, 0f),
+      Triple("vehicles/car_taxi.glb", 2.6f to 88f, 180f),
+    )
+    for ((path, xz, yaw) in parkedCars) {
+      placed.add(Placed(path, xz.first, 0f, xz.second, yaw, 1f))
+      cols.add(CellCollider(xz.first - 1.0f, xz.first + 1.0f, xz.second - 2.3f, xz.second + 2.3f))
+    }
+
+    placements = placed
+    colliders = cols
+  }
+}

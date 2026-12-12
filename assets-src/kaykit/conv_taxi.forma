@@ -1,0 +1,5 @@
+body = load("car_taxi.obj") | rot(90, 0, 0)
+wheel_fl = load("car_taxi_wheel_front_left.obj") | rot(90, 0, 0)
+wheel_fr = load("car_taxi_wheel_front_right.obj") | rot(90, 0, 0)
+wheel_rl = load("car_taxi_wheel_rear_left.obj") | rot(90, 0, 0)
+wheel_rr = load("car_taxi_wheel_rear_right.obj") | rot(90, 0, 0)

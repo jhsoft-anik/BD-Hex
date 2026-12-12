@@ -58,6 +58,7 @@ dependencies {
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.core.ktx)
+  implementation(libs.kotlinx.coroutines.android)
   testImplementation(libs.junit)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

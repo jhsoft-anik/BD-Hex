@@ -2,64 +2,163 @@ package com.bdhex.game
 
 import android.opengl.GLSurfaceView
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.bdhex.game.engine.HelloRenderer
+import com.bdhex.game.engine.GameRenderer
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+  private var renderer: GameRenderer? = null
+  private val pressedKeys = mutableSetOf<Int>()
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     setContent {
       MaterialTheme {
+        val gameRenderer = remember { GameRenderer(applicationContext) }
+        renderer = gameRenderer
+        var speedKmh by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+          while (true) {
+            speedKmh = gameRenderer.speedKmh
+            delay(150)
+          }
+        }
         Box(modifier = Modifier.fillMaxSize()) {
           AndroidView(
             factory = { ctx ->
               GLSurfaceView(ctx).apply {
                 setEGLContextClientVersion(2)
-                setRenderer(HelloRenderer())
+                setRenderer(gameRenderer)
                 renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
               }
             },
             modifier = Modifier.fillMaxSize(),
           )
+
           Surface(
             shape = RoundedCornerShape(14.dp),
             color = Color(0xCC0B1D26),
             modifier = Modifier
-              .align(Alignment.BottomStart)
+              .align(Alignment.TopStart)
               .padding(16.dp),
           ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
               Text(
-                text = "BD Hex — P0 Skeleton",
+                text = "BD Hex — Big City",
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
               )
               Text(
-                text = "Big City building starts next",
+                text = "$speedKmh km/h",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color(0xFFFFC53D),
+                fontWeight = FontWeight.Bold,
               )
+            }
+          }
+
+          Row(
+            modifier = Modifier
+              .align(Alignment.BottomCenter)
+              .fillMaxWidth()
+              .padding(20.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom,
+          ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+              TouchButton("◀", onPress = { gameRenderer.inputSteer = -1f }, onRelease = { gameRenderer.inputSteer = 0f })
+              TouchButton("▶", onPress = { gameRenderer.inputSteer = 1f }, onRelease = { gameRenderer.inputSteer = 0f })
+            }
+            Column(
+              horizontalAlignment = Alignment.End,
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              TouchButton("▲", onPress = { gameRenderer.inputThrottle = 1f }, onRelease = { gameRenderer.inputThrottle = 0f })
+              TouchButton("▼", onPress = { gameRenderer.inputThrottle = -1f }, onRelease = { gameRenderer.inputThrottle = 0f })
             }
           }
         }
       }
     }
+  }
+
+  override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+    if (pressedKeys.add(keyCode)) applyKeys()
+    return super.onKeyDown(keyCode, event)
+  }
+
+  override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+    pressedKeys.remove(keyCode)
+    applyKeys()
+    return super.onKeyUp(keyCode, event)
+  }
+
+  private fun applyKeys() {
+    val r = renderer ?: return
+    r.inputSteer = when {
+      KeyEvent.KEYCODE_DPAD_LEFT in pressedKeys || KeyEvent.KEYCODE_A in pressedKeys -> -1f
+      KeyEvent.KEYCODE_DPAD_RIGHT in pressedKeys || KeyEvent.KEYCODE_D in pressedKeys -> 1f
+      else -> 0f
+    }
+    r.inputThrottle = when {
+      KeyEvent.KEYCODE_DPAD_UP in pressedKeys || KeyEvent.KEYCODE_W in pressedKeys -> 1f
+      KeyEvent.KEYCODE_DPAD_DOWN in pressedKeys || KeyEvent.KEYCODE_S in pressedKeys -> -1f
+      else -> r.inputThrottle
+    }
+  }
+}
+
+@Composable
+private fun TouchButton(label: String, onPress: () -> Unit, onRelease: () -> Unit) {
+  Box(
+    modifier = Modifier
+      .size(72.dp)
+      .background(Color(0xB30B1D26), CircleShape)
+      .pointerInput(label) {
+        detectTapGestures(
+          onPress = { onPress() },
+          onRelease = { onRelease() },
+          onCancel = { onRelease() },
+        )
+      },
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = label,
+      color = Color.White,
+      style = MaterialTheme.typography.headlineMedium,
+      fontWeight = FontWeight.Bold,
+    )
   }
 }

@@ -1,0 +1,1 @@
+b = load("building_H.obj") | rot(90, 0, 0)
