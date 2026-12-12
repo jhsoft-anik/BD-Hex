@@ -141,6 +141,7 @@ class GlbModel private constructor(
   val sizeZ: Float,
 ) {
   val hasWheels: Boolean = gpuPrimitives.any { it.prep.isWheel }
+  val hasLimbs: Boolean = gpuPrimitives.any { it.prep.swingKind > 0 }
 
   fun updateWheelSpin(angleRad: Float) {
     if (!hasWheels) return
@@ -166,6 +167,53 @@ class GlbModel private constructor(
         out[o6 + 3] = bn[v3]
         out[o6 + 4] = c * ny - s * nz
         out[o6 + 5] = s * ny + c * nz
+      }
+      buf.clear()
+      buf.put(out)
+      buf.position(0)
+      GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, prim.posNormVbo)
+      GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, 0, out.size * 4, buf)
+    }
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+  }
+
+  /**
+   * Rotates limb prims (node names with leg_l/leg_r/arm_l/arm_r) around
+   * their shared hip/shoulder pivot. [phaseRad] is the walk cycle phase:
+   * opposite limbs swing in antiphase, arms opposite to same-side legs.
+   */
+  fun updateLimbSwing(phaseRad: Float) {
+    if (!hasLimbs) return
+    val s = sin(phaseRad)
+    for (prim in gpuPrimitives) {
+      val kind = prim.prep.swingKind
+      if (kind == 0) continue
+      val angle = when (kind) {
+        1 -> s * 0.55f
+        2 -> -s * 0.55f
+        3 -> -s * 0.40f
+        else -> s * 0.40f
+      }
+      val base = prim.wheelBasePos ?: continue
+      val bn = prim.wheelBaseNorm ?: continue
+      val out = prim.wheelFloats ?: continue
+      val buf = prim.wheelBuffer ?: continue
+      val center = prim.prep.wheelCenter
+      val c = cos(angle)
+      val sn = sin(angle)
+      for (v in 0 until prim.prep.positions.size / 3) {
+        val v3 = v * 3
+        val ry = base[v3 + 1] - center[1]
+        val rz = base[v3 + 2] - center[2]
+        val o6 = v * 6
+        out[o6] = base[v3]
+        out[o6 + 1] = center[1] + c * ry - sn * rz
+        out[o6 + 2] = center[2] + sn * ry + c * rz
+        val ny = bn[v3 + 1]
+        val nz = bn[v3 + 2]
+        out[o6 + 3] = bn[v3]
+        out[o6 + 4] = c * ny - sn * nz
+        out[o6 + 5] = sn * ny + c * nz
       }
       buf.clear()
       buf.put(out)
@@ -230,8 +278,11 @@ class GlbModel private constructor(
     val textureIdx: Int,
     val nodeName: String = "",
     val isWheel: Boolean = false,
+    val swingKind: Int = 0,
     var wheelCenter: FloatArray = FloatArray(3),
-  )
+  ) {
+    val isAnimated: Boolean get() = isWheel || swingKind > 0
+  }
 
   private class CpuTex(var bitmap: Bitmap?, val fallbackColorRgb: Int)
 
@@ -310,10 +361,10 @@ class GlbModel private constructor(
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbos[0])
         GLES20.glBufferData(
           GLES20.GL_ARRAY_BUFFER, posNorm.size * 4, posNormBuf,
-          if (p.isWheel) GLES20.GL_DYNAMIC_DRAW else GLES20.GL_STATIC_DRAW,
+          if (p.isAnimated) GLES20.GL_DYNAMIC_DRAW else GLES20.GL_STATIC_DRAW,
         )
-        val wheelFloats = if (p.isWheel) posNorm.copyOf() else null
-        val wheelBuffer = if (p.isWheel) {
+        val wheelFloats = if (p.isAnimated) posNorm.copyOf() else null
+        val wheelBuffer = if (p.isAnimated) {
           ByteBuffer.allocateDirect(posNorm.size * 4)
             .order(ByteOrder.nativeOrder()).asFloatBuffer()
             .apply { put(posNorm); position(0) }
@@ -347,8 +398,8 @@ class GlbModel private constructor(
         GpuPrim(
           posNormVbo = vbos[0], uvVbo = vbos[1], indexVbo = vbos[2],
           indexCount = p.indices.size, indexType = indexType, prep = p,
-          wheelBasePos = if (p.isWheel) p.positions.copyOf() else null,
-          wheelBaseNorm = if (p.isWheel) p.normals.copyOf() else null,
+          wheelBasePos = if (p.isAnimated) p.positions.copyOf() else null,
+          wheelBaseNorm = if (p.isAnimated) p.normals.copyOf() else null,
           wheelFloats = wheelFloats, wheelBuffer = wheelBuffer,
         )
       }
@@ -533,6 +584,14 @@ class GlbModel private constructor(
           }
           var indices = readIndicesAsInt(accessors.getJSONObject(prim.getInt("indices")), bufferViews, binBuf)
           val isWheel = nodeName.contains("wheel", ignoreCase = true)
+          val lowerName = nodeName.lowercase()
+          val swingKind = when {
+            lowerName.contains("leg_l") || lowerName.contains("leg_left") -> 1
+            lowerName.contains("leg_r") || lowerName.contains("leg_right") -> 2
+            lowerName.contains("arm_l") || lowerName.contains("arm_left") -> 3
+            lowerName.contains("arm_r") || lowerName.contains("arm_right") -> 4
+            else -> 0
+          }
           val textureIdx = if (matIdx in matToTexIdx.indices) matToTexIdx[matIdx] else 0
           if (attrs.has("NORMAL")) {
             val rawNorm = readFloatAccessor(accessors.getJSONObject(attrs.getInt("NORMAL")), bufferViews, binBuf, 3)
@@ -546,7 +605,7 @@ class GlbModel private constructor(
               if (len > 1e-6f) { nx /= len; ny /= len; nz /= len } else { nx = 0f; ny = 1f; nz = 0f }
               normals[v3] = nx; normals[v3 + 1] = ny; normals[v3 + 2] = nz
             }
-            preparedPrims.add(Prep(positions, normals, uvs, indices, textureIdx, nodeName, isWheel))
+            preparedPrims.add(Prep(positions, normals, uvs, indices, textureIdx, nodeName, isWheel, swingKind))
           } else {
             // Missing normals: expand to flat-shaded triangles.
             val triCount = indices.size / 3
@@ -653,8 +712,11 @@ class GlbModel private constructor(
           i += 3
         }
       }
+      // Wheel spin centres + limb swing pivots (top of each limb group,
+      // shared across prims of the same kind so shoes/hands stay attached).
+      val kindTopY = FloatArray(5) { -Float.MAX_VALUE }
       for (p in preparedPrims) {
-        if (!p.isWheel || p.positions.isEmpty()) continue
+        if (!p.isAnimated || p.positions.isEmpty()) continue
         var mnX = Float.MAX_VALUE; var mnY = Float.MAX_VALUE; var mnZ = Float.MAX_VALUE
         var mxX = -Float.MAX_VALUE; var mxY = -Float.MAX_VALUE; var mxZ = -Float.MAX_VALUE
         var i = 0
@@ -668,6 +730,10 @@ class GlbModel private constructor(
           i += 3
         }
         p.wheelCenter = floatArrayOf((mnX + mxX) * 0.5f, (mnY + mxY) * 0.5f, (mnZ + mxZ) * 0.5f)
+        if (p.swingKind in 1..4 && mxY > kindTopY[p.swingKind]) kindTopY[p.swingKind] = mxY
+      }
+      for (p in preparedPrims) {
+        if (p.swingKind in 1..4) p.wheelCenter[1] = kindTopY[p.swingKind]
       }
 
       return Prepared(preparedPrims, cpuTextures, sizeX0 * scale, sizeY0 * scale, sizeZ0 * scale)

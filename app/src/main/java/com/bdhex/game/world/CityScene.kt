@@ -92,7 +92,9 @@ object CityScene {
     AssetSpec("vehicles/rickshaw.glb", 1.28f, 1.82f, 2.5f, refLength = 2.5f),
     AssetSpec("vehicles/cng.glb", 1.52f, 1.99f, 3.09f, refLength = 2.7f),
     AssetSpec("vehicles/ship.glb", 2.6f, 3.35f, 9.1f, refLength = 32f),
-    AssetSpec("characters/player.glb", 0.70f, 1.77f, 0.26f, refHeight = 1.75f),
+    AssetSpec("characters/person.glb", 0.70f, 1.77f, 0.26f, refHeight = 1.75f),
+    AssetSpec("characters/person2.glb", 0.70f, 1.77f, 0.26f, refHeight = 1.75f),
+    AssetSpec("characters/person3.glb", 0.70f, 1.77f, 0.26f, refHeight = 1.75f),
   ).associateBy { it.path }
 
   fun footprint(spec: AssetSpec, targetH: Float, yawDeg: Float): Pair<Float, Float> {
