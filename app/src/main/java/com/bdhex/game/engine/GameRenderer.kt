@@ -318,7 +318,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     // Gradient sky dome (colour shader, horizontal ring bands).
     val rings = listOf(
       Triple(-60f, 4600f, floatArrayOf(0.80f, 0.88f, 0.96f)),
-      Triple(140f, 4600f, floatArrayOf(0.72f, 0.84f, 0.95f)),
+      Triple(140f, 4600f, floatArrayOf(0.76f, 0.86f, 0.95f)),
       Triple(420f, 4500f, floatArrayOf(0.60f, 0.76f, 0.94f)),
       Triple(900f, 4300f, floatArrayOf(0.46f, 0.67f, 0.92f)),
       Triple(1600f, 3800f, floatArrayOf(0.35f, 0.60f, 0.90f)),
@@ -977,8 +977,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     GLES20.glUniform3f(texturedShader.uLightDirLoc, 0.35f, 0.75f, 0.45f)
     GLES20.glUniform3f(texturedShader.uSunColorLoc, 1.08f, 1.02f, 0.88f)
     GLES20.glUniform3f(texturedShader.uAmbientColorLoc, 0.42f, 0.46f, 0.48f)
-    GLES20.glUniform3f(texturedShader.uFogColorLoc, 0.68f, 0.80f, 0.93f)
-    GLES20.glUniform1f(texturedShader.uFogDensityLoc, 0.0006f)
+    GLES20.glUniform3f(texturedShader.uFogColorLoc, 0.75f, 0.85f, 0.95f)
+    GLES20.glUniform1f(texturedShader.uFogDensityLoc, 0.0011f)
     GLES20.glUniform1f(texturedShader.uEmissiveLoc, 0.03f)
 
     // Parked cars keep a static wheel pose; traffic/player set their own angle per draw.
@@ -1012,6 +1012,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     }
     if (onFoot) {
       playerModel?.let { pm ->
+        try {
         if (pm.hasSkin) {
           val clipName = selectPlayerClip(pm)
           val rate = when {
@@ -1027,6 +1028,9 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
         }
         val bob = if (!pm.hasSkin && abs(footSpeedNow) > 0.1f) abs(sin(walkPhase)) * 0.07f else 0f
         drawGlb(pm, footX, footY + bob + jumpOffset, footZ, Math.toDegrees(footYaw.toDouble()).toFloat(), 1f)
+        } catch (e: Exception) {
+          android.util.Log.e("BDHexPlayer", "player draw failed", e)
+        }
       }
     }
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)

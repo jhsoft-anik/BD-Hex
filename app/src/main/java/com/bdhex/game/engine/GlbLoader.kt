@@ -264,7 +264,20 @@ class GlbModel private constructor(
    * and recomputes per-primitive joint matrices for GPU skinning.
    * Falls back to an Idle-like clip, then the first clip.
    */
+  private var skinDisabled: Boolean = false
+
   fun updateAnimation(name: String?, dt: Float, rate: Float = 1f) {
+    if (!hasSkin || skinDisabled) return
+    try {
+      updateAnimationInternal(name, dt, rate)
+    } catch (e: Exception) {
+      android.util.Log.e("BDHexSkin", "updateAnimation failed, falling back to bind pose", e)
+      skinDisabled = true
+      for (i in primJointMats.indices) primJointMats[i] = null
+    }
+  }
+
+  private fun updateAnimationInternal(name: String?, dt: Float, rate: Float = 1f) {
     if (!hasSkin) return
     val clip = animClips.firstOrNull { it.name == name }
       ?: animClips.firstOrNull { it.name.contains("Idle", ignoreCase = true) }
@@ -380,8 +393,11 @@ class GlbModel private constructor(
     if (glTextureIds.isEmpty()) return
     for ((pi, prim) in gpuPrimitives.withIndex()) {
       val texId = glTextureIds.getOrElse(prim.prep.textureIdx) { glTextureIds[0] }
+      val mats = primJointMats.getOrNull(pi)
+      val useSkin = prim.prep.skinIndex >= 0 && !skinDisabled && mats != null
+      val useBind = prim.prep.skinIndex >= 0 && !useSkin && prim.bindVbo != 0
       GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-      GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, prim.posNormVbo)
+      GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, if (useBind) prim.bindVbo else prim.posNormVbo)
       if (shader.aPosLoc >= 0) {
         GLES20.glEnableVertexAttribArray(shader.aPosLoc)
         GLES20.glVertexAttribPointer(shader.aPosLoc, 3, GLES20.GL_FLOAT, false, 24, 0)
@@ -395,12 +411,9 @@ class GlbModel private constructor(
         GLES20.glEnableVertexAttribArray(shader.aUvLoc)
         GLES20.glVertexAttribPointer(shader.aUvLoc, 2, GLES20.GL_FLOAT, false, 8, 0)
       }
-      val skinned = prim.prep.skinIndex >= 0
-      GLES20.glUniform1f(shader.uUseSkinLoc, if (skinned) 1f else 0f)
-      if (skinned) {
-        primJointMats.getOrNull(pi)?.let { mats ->
-          GLES20.glUniformMatrix4fv(shader.uJointsLoc, 64, false, mats, 0)
-        }
+      GLES20.glUniform1f(shader.uUseSkinLoc, if (useSkin) 1f else 0f)
+      if (useSkin) {
+        mats?.let { m -> GLES20.glUniformMatrix4fv(shader.uJointsLoc, 64, false, m, 0) }
         if (shader.aJointLoc >= 0 && prim.jointVbo != 0) {
           GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, prim.jointVbo)
           GLES20.glEnableVertexAttribArray(shader.aJointLoc)
@@ -437,9 +450,10 @@ class GlbModel private constructor(
     val wheelBuffer: java.nio.FloatBuffer? = null,
     val jointVbo: Int = 0,
     val weightVbo: Int = 0,
+    val bindVbo: Int = 0,
   ) {
     fun dispose() {
-      val all = intArrayOf(posNormVbo, uvVbo, indexVbo, jointVbo, weightVbo)
+      val all = intArrayOf(posNormVbo, uvVbo, indexVbo, jointVbo, weightVbo, bindVbo)
         .filter { it != 0 }.toIntArray()
       if (all.isNotEmpty()) GLES20.glDeleteBuffers(all.size, all, 0)
     }
@@ -477,6 +491,8 @@ class GlbModel private constructor(
     var jointNodes: IntArray? = null,
     var skinBaseMat: FloatArray? = null,
     var meshGlobalMat: FloatArray? = null,
+    var bindPositions: FloatArray? = null,
+    var bindNormals: FloatArray? = null,
     var wheelCenter: FloatArray = FloatArray(3),
   ) {
     val isAnimated: Boolean get() = isWheel || swingKind > 0
@@ -603,6 +619,32 @@ class GlbModel private constructor(
           GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, skinWeights.size * 4, wb, GLES20.GL_STATIC_DRAW)
         }
 
+        var bindVbo = 0
+        val bindPos = p.bindPositions
+        val bindNorm = p.bindNormals
+        if (bindPos != null && bindNorm != null) {
+          val bc = bindPos.size / 3
+          val bindInterleaved = FloatArray(bc * 6)
+          for (v in 0 until bc) {
+            val v3 = v * 3
+            val o6 = v * 6
+            bindInterleaved[o6] = bindPos[v3]
+            bindInterleaved[o6 + 1] = bindPos[v3 + 1]
+            bindInterleaved[o6 + 2] = bindPos[v3 + 2]
+            bindInterleaved[o6 + 3] = bindNorm[v3]
+            bindInterleaved[o6 + 4] = bindNorm[v3 + 1]
+            bindInterleaved[o6 + 5] = bindNorm[v3 + 2]
+          }
+          val bv = IntArray(1)
+          GLES20.glGenBuffers(1, bv, 0)
+          bindVbo = bv[0]
+          val bb = ByteBuffer.allocateDirect(bindInterleaved.size * 4)
+            .order(ByteOrder.nativeOrder()).asFloatBuffer()
+            .apply { put(bindInterleaved); position(0) }
+          GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, bindVbo)
+          GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, bindInterleaved.size * 4, bb, GLES20.GL_STATIC_DRAW)
+        }
+
         val maxIndex = p.indices.maxOrNull() ?: 0
         val indexType: Int
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, vbos[2])
@@ -626,7 +668,7 @@ class GlbModel private constructor(
           wheelBasePos = if (p.isAnimated) p.positions.copyOf() else null,
           wheelBaseNorm = if (p.isAnimated) p.normals.copyOf() else null,
           wheelFloats = wheelFloats, wheelBuffer = wheelBuffer,
-          jointVbo = jointVbo, weightVbo = weightVbo,
+          jointVbo = jointVbo, weightVbo = weightVbo, bindVbo = bindVbo,
         )
       }
       GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
@@ -807,7 +849,10 @@ class GlbModel private constructor(
             if (tmpOut[2] < minZ) minZ = tmpOut[2]
             if (tmpOut[2] > maxZ) maxZ = tmpOut[2]
           }
-          if (skinIdx >= 0) positions = rawPos
+          if (skinIdx >= 0) {
+            bindPos = positions.copyOf()
+            positions = rawPos
+          }
           val uvs = if (attrs.has("TEXCOORD_0")) {
             readFloatAccessor(accessors.getJSONObject(attrs.getInt("TEXCOORD_0")), bufferViews, binBuf, 2)
           } else {
@@ -832,6 +877,8 @@ class GlbModel private constructor(
             weightsData = readFloatAccessor(accessors.getJSONObject(attrs.getInt("WEIGHTS_0")), bufferViews, binBuf, 4)
           }
           var createdPrep: Prep? = null
+          var bindPos: FloatArray? = null
+          var bindNorm: FloatArray? = null
           val textureIdx = if (matIdx in matToTexIdx.indices) matToTexIdx[matIdx] else 0
           if (attrs.has("NORMAL")) {
             val rawNorm = readFloatAccessor(accessors.getJSONObject(attrs.getInt("NORMAL")), bufferViews, binBuf, 3)
@@ -845,7 +892,10 @@ class GlbModel private constructor(
               if (len > 1e-6f) { nx /= len; ny /= len; nz /= len } else { nx = 0f; ny = 1f; nz = 0f }
               normals[v3] = nx; normals[v3 + 1] = ny; normals[v3 + 2] = nz
             }
-            if (skinIdx >= 0) System.arraycopy(rawNorm, 0, normals, 0, normals.size)
+            if (skinIdx >= 0) {
+              bindNorm = normals.copyOf()
+              System.arraycopy(rawNorm, 0, normals, 0, normals.size)
+            }
             val prepN = Prep(positions, normals, uvs, indices, textureIdx, nodeName, effIsWheel, effSwingKind)
             preparedPrims.add(prepN)
             createdPrep = prepN
@@ -902,6 +952,8 @@ class GlbModel private constructor(
               prep.jointsData = jointsData
               prep.weightsData = weightsData
               prep.meshGlobalMat = globalMat.copyOf()
+              prep.bindPositions = bindPos
+              prep.bindNormals = bindNorm
             }
           }
         }
@@ -972,7 +1024,19 @@ class GlbModel private constructor(
       val centerX = (minX + maxX) * 0.5f
       val centerZ = (minZ + maxZ) * 0.5f
       for (p in preparedPrims) {
-        if (p.skinIndex >= 0) continue
+        if (p.skinIndex >= 0) {
+          val bp = p.bindPositions
+          if (bp != null) {
+            var bi = 0
+            while (bi + 2 < bp.size) {
+              bp[bi] = (bp[bi] - centerX) * scale
+              bp[bi + 1] = (bp[bi + 1] - minY) * scale
+              bp[bi + 2] = (bp[bi + 2] - centerZ) * scale
+              bi += 3
+            }
+          }
+          continue
+        }
         var i = 0
         while (i + 2 < p.positions.size) {
           p.positions[i] = (p.positions[i] - centerX) * scale
