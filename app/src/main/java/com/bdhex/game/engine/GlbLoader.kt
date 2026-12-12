@@ -835,6 +835,8 @@ class GlbModel private constructor(
           val vertCount = posAcc.getInt("count")
           if (vertCount <= 0 || !prim.has("indices")) continue
 
+          var bindPos: FloatArray? = null
+          var bindNorm: FloatArray? = null
           val rawPos = readFloatAccessor(posAcc, bufferViews, binBuf, 3)
           var positions = FloatArray(vertCount * 3)
           for (v in 0 until vertCount) {
@@ -877,8 +879,6 @@ class GlbModel private constructor(
             weightsData = readFloatAccessor(accessors.getJSONObject(attrs.getInt("WEIGHTS_0")), bufferViews, binBuf, 4)
           }
           var createdPrep: Prep? = null
-          var bindPos: FloatArray? = null
-          var bindNorm: FloatArray? = null
           val textureIdx = if (matIdx in matToTexIdx.indices) matToTexIdx[matIdx] else 0
           if (attrs.has("NORMAL")) {
             val rawNorm = readFloatAccessor(accessors.getJSONObject(attrs.getInt("NORMAL")), bufferViews, binBuf, 3)
