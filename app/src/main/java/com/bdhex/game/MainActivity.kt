@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,6 +76,18 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier.fillMaxSize(),
           )
 
+          // Finger-drag camera orbit (empty screen area).
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                  gameRenderer.addCameraDrag(dragAmount.x, dragAmount.y)
+                  change.consume()
+                }
+              },
+          )
+
           Surface(
             shape = RoundedCornerShape(14.dp),
             color = Color(0xCC0B1D26),
@@ -136,7 +149,7 @@ class MainActivity : ComponentActivity() {
                   fontWeight = FontWeight.Bold,
                   modifier = Modifier.padding(6.dp),
                 )
-                LazyColumn(modifier = Modifier.width(270.dp).height(420.dp)) {
+                LazyColumn(modifier = Modifier.width(270.dp).height(250.dp)) {
                   items(GeoMap.districts.sortedBy { it.name }) { d ->
                     Text(
                       text = d.name,
@@ -157,6 +170,21 @@ class MainActivity : ComponentActivity() {
                 }
               }
             }
+          }
+
+          Surface(
+            shape = CircleShape,
+            color = Color(0xCC0B1D26),
+            modifier = Modifier
+              .align(Alignment.BottomEnd)
+              .padding(end = 20.dp, bottom = 196.dp)
+              .clickable { gameRenderer.resetCamera() },
+          ) {
+            Text(
+              text = "🎥",
+              style = MaterialTheme.typography.titleMedium,
+              modifier = Modifier.padding(12.dp),
+            )
           }
 
           Row(

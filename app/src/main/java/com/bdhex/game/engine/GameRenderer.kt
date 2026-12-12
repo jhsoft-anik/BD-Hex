@@ -13,6 +13,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -69,6 +70,13 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private var carY = 0f
   private var carPitchDeg = 0f
   private var districtTimer = 0f
+  private var camYawOffTarget = 0f
+  private var camYawOff = 0f
+  private var camHeightOffTarget = 0f
+  private var camHeightOff = 0f
+  private var curCamYaw = 0f
+  private var shake = 0f
+  private var shakeTime = 0f
 
   // Chase camera (smoothed).
   private var camX = 0f
@@ -251,6 +259,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     lastNs = now
     updateCar(dt)
     trafficSystem?.update(dt)
+    checkTrafficCollisions()
     render()
   }
 
@@ -263,6 +272,11 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       carYaw = 0f
       carPitchDeg = 0f
       carY = maxOf(RoadNetwork.surfaceHeightAt(carX, carZ), -0.6f)
+      camYawOffTarget = 0f
+      camYawOff = 0f
+      camHeightOffTarget = 0f
+      camHeightOff = 0f
+      curCamYaw = 0f
       camInit = false
     }
     val throttle = inputThrottle.coerceIn(-1f, 1f)
@@ -312,12 +326,22 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       districtName = GeoMap.nearestDistrict(carX, carZ).name
     }
 
-    // Chase camera (smoothed).
-    val fx = sin(carYaw)
-    val fz = cos(carYaw)
-    val desiredX = carX - fx * 11f
-    val desiredZ = carZ - fz * 11f
-    val desiredY = carY + 5.2f
+    // Chase camera (smoothed, with finger-orbit offset + bump shake).
+    var yawDiff = (camYawOffTarget - camYawOff) % (2f * PI.toFloat())
+    if (yawDiff > PI) yawDiff -= 2f * PI.toFloat()
+    if (yawDiff < -PI) yawDiff += 2f * PI.toFloat()
+    camYawOff += yawDiff * minOf(1f, dt * 10f)
+    camHeightOff += (camHeightOffTarget - camHeightOff) * minOf(1f, dt * 8f)
+    if (shake > 0f) shake = maxOf(0f, shake - dt * 1.1f)
+    shakeTime += dt
+    curCamYaw = carYaw + camYawOff
+    val fx = sin(curCamYaw)
+    val fz = cos(curCamYaw)
+    val shakeX = sin(shakeTime * 39f) * shake * 0.16f
+    val shakeZ = cos(shakeTime * 47f) * shake * 0.16f
+    val desiredX = carX - fx * 11f + shakeX
+    val desiredZ = carZ - fz * 11f + shakeZ
+    val desiredY = carY + 5.2f + camHeightOff
     if (!camInit) {
       camX = desiredX; camY = desiredY; camZ = desiredZ
       camInit = true
@@ -327,6 +351,26 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       camY += (desiredY - camY) * k
       camZ += (desiredZ - camZ) * k
     }
+  }
+
+  /** Finger-drag camera orbit (called from the UI thread). */
+  fun addCameraDrag(dxPx: Float, dyPx: Float) {
+    camYawOffTarget += dxPx * 0.0045f
+    camHeightOffTarget = (camHeightOffTarget - dyPx * 0.035f).coerceIn(-2f, 9f)
+  }
+
+  /** Snap the camera back behind the car. */
+  fun resetCamera() {
+    camYawOffTarget = 0f
+    camHeightOffTarget = 0f
+  }
+
+  private fun checkTrafficCollisions() {
+    val hit = trafficSystem?.collidePlayer(carX, carZ, 1.45f) ?: return
+    carX += hit.nx * hit.penetration
+    carZ += hit.nz * hit.penetration
+    carSpeed *= 0.35f
+    shake = 0.55f
   }
 
   private fun pushOutColliders() {
@@ -365,8 +409,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     GLES20.glClearColor(0.36f, 0.62f, 0.78f, 1f)
     GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
-    val fx = sin(carYaw)
-    val fz = cos(carYaw)
+    val fx = sin(curCamYaw)
+    val fz = cos(curCamYaw)
     Matrix.setLookAtM(
       view, 0,
       camX, camY, camZ,

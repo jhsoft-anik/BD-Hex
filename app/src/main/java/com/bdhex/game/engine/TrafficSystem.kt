@@ -26,6 +26,7 @@ class TrafficSystem(models: Map<String, GlbModel>) {
     val speed: Float,
     val lateral: Float,
     val wheelRadius: Float,
+    val radius: Float,
   ) {
     var edgeIdx: Int = 0
     var s: Float = 0f
@@ -36,12 +37,16 @@ class TrafficSystem(models: Map<String, GlbModel>) {
     var x: Float = 0f
     var y: Float = 0f
     var z: Float = 0f
+    var dodge: Float = 0f
+    var slowTimer: Float = 0f
+    var speedScale: Float = 1f
   }
 
   private class CityAgent(
     val model: GlbModel,
     val speed: Float,
     val wheelRadius: Float,
+    val radius: Float,
   ) {
     var avenueX: Float = 0f
     var z: Float = 0f
@@ -50,6 +55,9 @@ class TrafficSystem(models: Map<String, GlbModel>) {
     var wheelAngle: Float = 0f
     var x: Float = 0f
     var y: Float = 0f
+    var dodgeX: Float = 0f
+    var slowTimer: Float = 0f
+    var speedScale: Float = 1f
   }
 
   private class ShipAgent(
@@ -83,6 +91,11 @@ class TrafficSystem(models: Map<String, GlbModel>) {
     for ((path, count, speedRange) in kinds) {
       val model = models[path] ?: continue
       val wheelR = if (path.contains("rickshaw")) 0.37f else 0.33f
+      val radiusR = when {
+        path.contains("rickshaw") -> 0.95f
+        path.contains("cng") -> 1.25f
+        else -> 1.55f
+      }
       repeat(count) {
         val edgeIdx = rnd.nextInt(RoadNetwork.edgeCount())
         val len = RoadNetwork.edgeLength(edgeIdx)
@@ -94,6 +107,7 @@ class TrafficSystem(models: Map<String, GlbModel>) {
           speed = speedRange.start + rnd.nextFloat() * (speedRange.endInclusive - speedRange.start),
           lateral = 2.3f,
           wheelRadius = wheelR,
+          radius = radiusR,
         )
         agent.edgeIdx = edgeIdx
         agent.s = s0
@@ -116,11 +130,17 @@ class TrafficSystem(models: Map<String, GlbModel>) {
     for ((path, count, speedRange) in cityKinds) {
       val model = models[path] ?: continue
       val wheelR = if (path.contains("rickshaw")) 0.37f else 0.33f
+      val radiusR = when {
+        path.contains("rickshaw") -> 0.95f
+        path.contains("cng") -> 1.25f
+        else -> 1.55f
+      }
       repeat(count) {
         val agent = CityAgent(
           model = model,
           speed = speedRange.start + rnd.nextFloat() * (speedRange.endInclusive - speedRange.start),
           wheelRadius = wheelR,
+          radius = radiusR,
         )
         agent.avenueX = avenues[rnd.nextInt(avenues.size)]
         agent.z = -170f + rnd.nextFloat() * 340f
@@ -159,9 +179,61 @@ class TrafficSystem(models: Map<String, GlbModel>) {
     ships.add(ship)
   }
 
+  data class PlayerHit(val nx: Float, val nz: Float, val penetration: Float)
+
+  /**
+   * Circle collision against traffic agents. Hit agents slow down and
+   * dodge away from the player; returns the strongest push-out
+   * direction for the player, or null when there is no contact.
+   */
+  fun collidePlayer(px: Float, pz: Float, pr: Float): PlayerHit? {
+    var best: PlayerHit? = null
+    var bestPen = 0f
+    for (a in highwayAgents) {
+      val rr = pr + a.radius
+      val dx = px - a.x
+      val dz = pz - a.z
+      val d2 = dx * dx + dz * dz
+      if (d2 < rr * rr && d2 > 1e-6f) {
+        val d = kotlin.math.sqrt(d2)
+        val pen = rr - d
+        a.slowTimer = 0.9f
+        val lx = kotlin.math.cos(a.yaw)
+        val lz = -kotlin.math.sin(a.yaw)
+        val dot = dx * lx + dz * lz
+        a.dodge = (if (dot >= 0f) -1f else 1f) * 1.25f
+        if (pen > bestPen) {
+          bestPen = pen
+          best = PlayerHit(dx / d, dz / d, pen)
+        }
+      }
+    }
+    for (a in cityAgents) {
+      val rr = pr + a.radius
+      val dx = px - a.x
+      val dz = pz - a.z
+      val d2 = dx * dx + dz * dz
+      if (d2 < rr * rr && d2 > 1e-6f) {
+        val d = kotlin.math.sqrt(d2)
+        val pen = rr - d
+        a.slowTimer = 0.9f
+        a.dodgeX = if (dx >= 0f) -1.1f else 1.1f
+        if (pen > bestPen) {
+          bestPen = pen
+          best = PlayerHit(dx / d, dz / d, pen)
+        }
+      }
+    }
+    return best
+  }
+
   fun update(dt: Float) {
     for (a in highwayAgents) {
-      a.s += a.dirSign * a.speed * dt
+      if (a.slowTimer > 0f) a.slowTimer -= dt
+      val speedTarget = if (a.slowTimer > 0f) 0.15f else 1f
+      a.speedScale += (speedTarget - a.speedScale) * minOf(1f, dt * 3f)
+      a.dodge += (0f - a.dodge) * minOf(1f, dt * 1.1f)
+      a.s += a.dirSign * a.speed * a.speedScale * dt
       val len = RoadNetwork.edgeLength(a.edgeIdx)
       if (a.s >= len || a.s <= 0f) {
         val atB = a.s >= len
@@ -177,8 +249,8 @@ class TrafficSystem(models: Map<String, GlbModel>) {
       }
       val curLen = RoadNetwork.edgeLength(a.edgeIdx)
       val sample = RoadNetwork.edgeSampleAt(a.edgeIdx, a.s)
-      a.x = sample.x - sample.px * a.dirSign * a.lateral
-      a.z = sample.z - sample.pz * a.dirSign * a.lateral
+      a.x = sample.x - sample.px * a.dirSign * (a.lateral + a.dodge)
+      a.z = sample.z - sample.pz * a.dirSign * (a.lateral + a.dodge)
       a.y = sample.y
       val yawT = sample.yawAB + if (a.dirSign > 0) 0f else PI.toFloat()
       a.yaw = turnToward(a.yaw, yawT, dt * 2.4f)
@@ -187,18 +259,22 @@ class TrafficSystem(models: Map<String, GlbModel>) {
       val yF = RoadNetwork.edgeSampleAt(a.edgeIdx, sF).y
       val yB = RoadNetwork.edgeSampleAt(a.edgeIdx, sB).y
       a.pitchDeg = -Math.toDegrees(atan2(yF - yB, 4.8f).toDouble()).toFloat()
-      a.wheelAngle += a.speed * dt / a.wheelRadius
+      a.wheelAngle += a.speed * a.speedScale * dt / a.wheelRadius
     }
 
     for (a in cityAgents) {
-      a.z += a.dirZ * a.speed * dt
+      if (a.slowTimer > 0f) a.slowTimer -= dt
+      val speedTargetC = if (a.slowTimer > 0f) 0.15f else 1f
+      a.speedScale += (speedTargetC - a.speedScale) * minOf(1f, dt * 3f)
+      a.dodgeX += (0f - a.dodgeX) * minOf(1f, dt * 1.1f)
+      a.z += a.dirZ * a.speed * a.speedScale * dt
       if (a.z > 186f) { a.z = 186f; a.dirZ = -1 }
       if (a.z < -186f) { a.z = -186f; a.dirZ = 1 }
-      a.x = a.avenueX + if (a.dirZ > 0) 2.3f else -2.3f
+      a.x = a.avenueX + (if (a.dirZ > 0) 2.3f else -2.3f) + a.dodgeX
       val yawT = if (a.dirZ > 0) 0f else PI.toFloat()
       a.yaw = turnToward(a.yaw, yawT, dt * 3.2f)
       a.y = max(TerrainBuilder.heightAt(a.x, a.z), -0.6f)
-      a.wheelAngle += a.speed * dt / a.wheelRadius
+      a.wheelAngle += a.speed * a.speedScale * dt / a.wheelRadius
     }
 
     for (ship in ships) {
