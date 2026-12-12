@@ -6,6 +6,7 @@ import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import com.bdhex.game.world.CityScene
 import com.bdhex.game.world.GeoMap
+import com.bdhex.game.world.RoadNetwork
 import com.bdhex.game.world.TerrainBuilder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -29,6 +30,9 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   @Volatile var inputThrottle: Float = 0f
   @Volatile var speedKmh: Int = 0
   @Volatile var districtName: String = "Dhaka"
+  @Volatile private var pendingTeleportX: Float = 0f
+  @Volatile private var pendingTeleportZ: Float = 0f
+  @Volatile private var hasPendingTeleport: Boolean = false
 
   // Simple colour-shader program for ground + blob shadows.
   private var colorProgram = 0
@@ -41,6 +45,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private var blobVertexCount = 0
   private var terrainVbo = 0
   private var terrainVertexCount = 0
+  private var roadVbo = 0
+  private var roadVertexCount = 0
 
   private lateinit var texturedShader: TexturedShaderProgram
   private var models: Map<String, GlbModel> = emptyMap()
@@ -79,6 +85,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     buildColorProgram()
     buildGroundAndBlob()
     buildTerrain()
+    buildRoads()
     lastNs = System.nanoTime()
   }
 
@@ -209,6 +216,27 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
   }
 
+  private fun buildRoads() {
+    val mesh = RoadNetwork.mesh
+    roadVertexCount = mesh.vertexCount
+    val vbos = IntArray(1)
+    GLES20.glGenBuffers(1, vbos, 0)
+    roadVbo = vbos[0]
+    val buf: FloatBuffer = ByteBuffer.allocateDirect(mesh.data.size * 4)
+      .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    buf.put(mesh.data).position(0)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, roadVbo)
+    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, mesh.data.size * 4, buf, GLES20.GL_STATIC_DRAW)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+  }
+
+  /** Queue a teleport to a world position (applied on the GL thread). */
+  fun teleportTo(x: Float, z: Float) {
+    pendingTeleportX = x
+    pendingTeleportZ = z
+    hasPendingTeleport = true
+  }
+
   override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
     GLES20.glViewport(0, 0, width, height)
     val aspect = width.toFloat() / maxOf(1, height).toFloat()
@@ -224,6 +252,16 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   }
 
   private fun updateCar(dt: Float) {
+    if (hasPendingTeleport) {
+      hasPendingTeleport = false
+      carX = pendingTeleportX.coerceIn(-1680f, 1680f)
+      carZ = pendingTeleportZ.coerceIn(-1980f, 1980f)
+      carSpeed = 0f
+      carYaw = 0f
+      carPitchDeg = 0f
+      carY = maxOf(RoadNetwork.surfaceHeightAt(carX, carZ), -0.6f)
+      camInit = false
+    }
     val throttle = inputThrottle.coerceIn(-1f, 1f)
     val maxSpeed = 21f
     val target = when {
@@ -256,12 +294,12 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     speedKmh = (abs(carSpeed) * 3.6f).toInt()
 
     // Follow terrain height + pitch (P2 geo map).
-    val targetY = maxOf(TerrainBuilder.heightAt(carX, carZ), -0.6f)
+    val targetY = maxOf(RoadNetwork.surfaceHeightAt(carX, carZ), -0.6f)
     carY += (targetY - carY) * minOf(1f, dt * 10f)
     val fxh = sin(carYaw)
     val fzh = cos(carYaw)
-    val hFront = TerrainBuilder.heightAt(carX + fxh * 2.4f, carZ + fzh * 2.4f)
-    val hBack = TerrainBuilder.heightAt(carX - fxh * 2.4f, carZ - fzh * 2.4f)
+    val hFront = RoadNetwork.surfaceHeightAt(carX + fxh * 2.4f, carZ + fzh * 2.4f)
+    val hBack = RoadNetwork.surfaceHeightAt(carX - fxh * 2.4f, carZ - fzh * 2.4f)
     val pitchTarget = -Math.toDegrees(atan2(hFront - hBack, 4.8f).toDouble()).toFloat()
     carPitchDeg += (pitchTarget - carPitchDeg) * minOf(1f, dt * 6f)
 
@@ -339,6 +377,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     Matrix.multiplyMM(mvp, 0, proj, 0, view, 0)
     GLES20.glUniformMatrix4fv(cMvpLoc, 1, false, mvp, 0)
     drawColorVbo(terrainVbo, terrainVertexCount)
+    drawColorVbo(roadVbo, roadVertexCount)
     drawColorVbo(groundVbo, groundVertexCount)
 
     // Blob shadow under the taxi

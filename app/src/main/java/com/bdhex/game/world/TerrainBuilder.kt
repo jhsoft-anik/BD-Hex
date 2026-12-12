@@ -117,6 +117,9 @@ object TerrainBuilder {
     return h0 + (h1 - h0) * tz
   }
 
+  /** Distance from a world point to the nearest river centreline. */
+  fun riverDistanceAt(x: Float, z: Float): Float = distToRivers(x, z)
+
   fun buildMesh(): TerrainMesh {
     val quads = (NX - 1) * (NZ - 1)
     val data = FloatArray(quads * 6 * 6)
