@@ -36,6 +36,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   @Volatile var sprintToggle: Boolean = false
   @Volatile var shiftHeld: Boolean = false
   @Volatile var sprintActiveUi: Boolean = false
+  private var swimmingNow: Boolean = false
+  private var lastDt: Float = 0.016f
   private var footVy: Float = 0f
   private var jumpOffset: Float = 0f
   private var grounded: Boolean = true
@@ -166,9 +168,9 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     models = loaded
     taxiModel = loaded["vehicles/car_taxi.glb"]
     playerVariants = listOfNotNull(
-      loaded["characters/person.glb"],
-      loaded["characters/person2.glb"],
-      loaded["characters/person3.glb"],
+      loaded["characters/biz.glb"],
+      loaded["characters/casual2.glb"],
+      loaded["characters/farmer.glb"],
     )
     val savedVariant = appContext.getSharedPreferences("bdhex_game", Context.MODE_PRIVATE).getInt("variant", 0)
     playerVariantIndex = savedVariant.coerceIn(0, maxOf(0, playerVariants.size - 1))
@@ -587,6 +589,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     val dt = if (lastNs == 0L) 0.016f else ((now - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
     lastNs = now
     if (crashCooldown > 0f) crashCooldown -= dt
+    lastDt = dt
     updateCar(dt)
     trafficSystem?.update(dt)
     pedestrianSystem?.update(dt)
@@ -606,6 +609,23 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     }
     checkTrafficCollisions()
     render()
+  }
+
+  private fun selectPlayerClip(model: GlbModel): String? {
+    val names = model.animNames
+    fun find(vararg keys: String): String? {
+      for (k in keys) {
+        names.firstOrNull { it.contains(k, ignoreCase = true) }?.let { return it }
+      }
+      return null
+    }
+    return when {
+      swimmingNow -> find("Swim") ?: find("Walk")
+      !grounded -> find("Jump") ?: find("Run") ?: find("Walk")
+      abs(footSpeedNow) > 6.5f -> find("Run") ?: find("Walk")
+      abs(footSpeedNow) > 0.1f -> find("Walk")
+      else -> find("Idle_Neutral") ?: find("Idle")
+    }
   }
 
   /** Queue enter/exit car (called from the UI thread). */
@@ -751,6 +771,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       else -> 0f
     }
     sprintActiveUi = sprintingNow
+    swimmingNow = swimming
     footSpeedNow = speed
     // Jump physics (grounded only, not while swimming).
     if (pendingJump) {
@@ -991,8 +1012,20 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     }
     if (onFoot) {
       playerModel?.let { pm ->
-        if (pm.hasLimbs) pm.updateLimbSwing(if (abs(footSpeedNow) > 0.1f) walkPhase else 0f)
-        val bob = if (abs(footSpeedNow) > 0.1f) abs(sin(walkPhase)) * 0.07f else 0f
+        if (pm.hasSkin) {
+          val clipName = selectPlayerClip(pm)
+          val rate = when {
+            clipName?.contains("Run", ignoreCase = true) == true ->
+              (abs(footSpeedNow) / 3.0f).coerceIn(0.8f, 1.8f)
+            clipName?.contains("Walk", ignoreCase = true) == true ->
+              (abs(footSpeedNow) / 1.6f).coerceIn(0.7f, 1.8f)
+            else -> 1f
+          }
+          pm.updateAnimation(clipName, lastDt, rate)
+        } else if (pm.hasLimbs) {
+          pm.updateLimbSwing(if (abs(footSpeedNow) > 0.1f) walkPhase else 0f)
+        }
+        val bob = if (!pm.hasSkin && abs(footSpeedNow) > 0.1f) abs(sin(walkPhase)) * 0.07f else 0f
         drawGlb(pm, footX, footY + bob + jumpOffset, footZ, Math.toDegrees(footYaw.toDouble()).toFloat(), 1f)
       }
     }

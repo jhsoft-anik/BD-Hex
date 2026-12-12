@@ -403,7 +403,7 @@ class MainActivity : ComponentActivity() {
                   horizontalArrangement = Arrangement.spacedBy(14.dp),
                   modifier = Modifier.padding(top = 10.dp),
                 ) {
-                  listOf(Color(0xFF14685C), Color(0xFF9E2B25), Color(0xFFCC9E26)).forEachIndexed { idx, c ->
+                  listOf(Color(0xFF2B3245), Color(0xFF6B7A8A), Color(0xFF5A6B35)).forEachIndexed { idx, c ->
                     Surface(
                       shape = CircleShape,
                       color = c,

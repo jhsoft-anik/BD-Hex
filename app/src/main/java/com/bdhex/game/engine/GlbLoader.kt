@@ -32,6 +32,10 @@ class TexturedShaderProgram {
   val uFogDensityLoc: Int
   val uEmissiveLoc: Int
   val uTextureLoc: Int
+  val aJointLoc: Int
+  val aWeightLoc: Int
+  val uJointsLoc: Int
+  val uUseSkinLoc: Int
 
   init {
     val vs = compileShader(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER)
@@ -42,6 +46,8 @@ class TexturedShaderProgram {
     GLES20.glBindAttribLocation(programId, 0, "aPos")
     GLES20.glBindAttribLocation(programId, 1, "aNormal")
     GLES20.glBindAttribLocation(programId, 2, "aUv")
+    GLES20.glBindAttribLocation(programId, 3, "aJoint")
+    GLES20.glBindAttribLocation(programId, 4, "aWeight")
     GLES20.glLinkProgram(programId)
     GLES20.glDeleteShader(vs)
     GLES20.glDeleteShader(fs)
@@ -57,6 +63,10 @@ class TexturedShaderProgram {
     uFogDensityLoc = GLES20.glGetUniformLocation(programId, "uFogDensity")
     uEmissiveLoc = GLES20.glGetUniformLocation(programId, "uEmissive")
     uTextureLoc = GLES20.glGetUniformLocation(programId, "uTexture")
+    aJointLoc = GLES20.glGetAttribLocation(programId, "aJoint")
+    aWeightLoc = GLES20.glGetAttribLocation(programId, "aWeight")
+    uJointsLoc = GLES20.glGetUniformLocation(programId, "uJoints[0]")
+    uUseSkinLoc = GLES20.glGetUniformLocation(programId, "uUseSkin")
   }
 
   private fun compileShader(type: Int, code: String): Int {
@@ -73,16 +83,30 @@ class TexturedShaderProgram {
       attribute vec3 aPos;
       attribute vec3 aNormal;
       attribute vec2 aUv;
+      attribute vec4 aJoint;
+      attribute vec4 aWeight;
       uniform mat4 uMvpMatrix;
       uniform mat4 uModelMatrix;
+      uniform mat4 uJoints[64];
+      uniform float uUseSkin;
       varying vec3 vNormal;
       varying vec2 vUv;
       varying float vViewDist;
       void main() {
-        vec4 worldPos = uModelMatrix * vec4(aPos, 1.0);
-        vec4 clipPos = uMvpMatrix * vec4(aPos, 1.0);
+        vec3 pos = aPos;
+        vec3 nrm = aNormal;
+        if (uUseSkin > 0.5) {
+          mat4 sm = uJoints[int(aJoint.x + 0.5)] * aWeight.x
+                  + uJoints[int(aJoint.y + 0.5)] * aWeight.y
+                  + uJoints[int(aJoint.z + 0.5)] * aWeight.z
+                  + uJoints[int(aJoint.w + 0.5)] * aWeight.w;
+          pos = (sm * vec4(aPos, 1.0)).xyz;
+          nrm = (sm * vec4(aNormal, 0.0)).xyz;
+        }
+        vec4 worldPos = uModelMatrix * vec4(pos, 1.0);
+        vec4 clipPos = uMvpMatrix * vec4(pos, 1.0);
         gl_Position = clipPos;
-        vNormal = normalize((uModelMatrix * vec4(aNormal, 0.0)).xyz);
+        vNormal = normalize((uModelMatrix * vec4(nrm, 0.0)).xyz);
         vUv = aUv;
         vViewDist = clipPos.w;
       }
@@ -139,7 +163,18 @@ class GlbModel private constructor(
   val sizeX: Float,
   val sizeY: Float,
   val sizeZ: Float,
+  private val animClips: List<AnimClip> = emptyList(),
+  private val nodeParents: IntArray = IntArray(0),
+  private val nodeBaseTrans: FloatArray = FloatArray(0),
+  private val nodeBaseQuat: FloatArray = FloatArray(0),
+  private val nodeBaseScale: FloatArray = FloatArray(0),
+  private val sceneRoots: IntArray = IntArray(0),
 ) {
+  val hasSkin: Boolean = gpuPrimitives.any { it.prep.skinIndex >= 0 }
+  val animNames: List<String> get() = animClips.map { it.name }
+  private var currentAnimName: String? = null
+  private var animTime: Float = 0f
+  private val primJointMats: Array<FloatArray?> = Array(gpuPrimitives.size) { null }
   val hasWheels: Boolean = gpuPrimitives.any { it.prep.isWheel }
   val hasLimbs: Boolean = gpuPrimitives.any { it.prep.swingKind > 0 }
 
@@ -224,9 +259,126 @@ class GlbModel private constructor(
     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
   }
 
+  /**
+   * Advances the skeletal animation by [dt] seconds (scaled by [rate])
+   * and recomputes per-primitive joint matrices for GPU skinning.
+   * Falls back to an Idle-like clip, then the first clip.
+   */
+  fun updateAnimation(name: String?, dt: Float, rate: Float = 1f) {
+    if (!hasSkin) return
+    val clip = animClips.firstOrNull { it.name == name }
+      ?: animClips.firstOrNull { it.name.contains("Idle", ignoreCase = true) }
+      ?: animClips.firstOrNull()
+      ?: return
+    if (clip.name != currentAnimName) {
+      currentAnimName = clip.name
+      animTime = 0f
+    }
+    animTime += dt * rate
+    val dur = clip.duration.coerceAtLeast(0.001f)
+    val t = animTime % dur
+    val n = nodeParents.size
+    if (n == 0) return
+    val globals = Array(n) { FloatArray(16) }
+    val done = BooleanArray(n)
+    val local = FloatArray(16)
+    fun sampleInto(ch: AnimChannel, out: FloatArray, comps: Int) {
+      val times = ch.times
+      if (times.isEmpty()) return
+      val hi = times.size - 1
+      if (t <= times[0]) {
+        System.arraycopy(ch.values, 0, out, 0, comps)
+        return
+      }
+      if (t >= times[hi]) {
+        System.arraycopy(ch.values, hi * comps, out, 0, comps)
+        return
+      }
+      var lo = 0
+      var hi2 = hi
+      while (lo + 1 < hi2) {
+        val mid = (lo + hi2) / 2
+        if (times[mid] <= t) lo = mid else hi2 = mid
+      }
+      if (ch.step) {
+        System.arraycopy(ch.values, lo * comps, out, 0, comps)
+        return
+      }
+      val span = (times[lo + 1] - times[lo]).coerceAtLeast(1e-6f)
+      val f = ((t - times[lo]) / span).coerceIn(0f, 1f)
+      for (c in 0 until comps) {
+        val a = ch.values[lo * comps + c]
+        val b = ch.values[(lo + 1) * comps + c]
+        out[c] = a + (b - a) * f
+      }
+    }
+    fun computeGlobal(idx: Int, depth: Int) {
+      if (done[idx] || depth > 64) return
+      var tx = nodeBaseTrans[idx * 3]
+      var ty = nodeBaseTrans[idx * 3 + 1]
+      var tz = nodeBaseTrans[idx * 3 + 2]
+      var qx = nodeBaseQuat[idx * 4]
+      var qy = nodeBaseQuat[idx * 4 + 1]
+      var qz = nodeBaseQuat[idx * 4 + 2]
+      var qw = nodeBaseQuat[idx * 4 + 3]
+      var sx = nodeBaseScale[idx * 3]
+      var sy = nodeBaseScale[idx * 3 + 1]
+      var sz = nodeBaseScale[idx * 3 + 2]
+      val tmpV = FloatArray(4)
+      clip.byNode[idx]?.forEach { ch ->
+        when (ch.path) {
+          0 -> {
+            sampleInto(ch, tmpV, 3)
+            tx = tmpV[0]; ty = tmpV[1]; tz = tmpV[2]
+          }
+          1 -> {
+            sampleInto(ch, tmpV, 4)
+            qx = tmpV[0]; qy = tmpV[1]; qz = tmpV[2]; qw = tmpV[3]
+          }
+          2 -> {
+            sampleInto(ch, tmpV, 3)
+            sx = tmpV[0]; sy = tmpV[1]; sz = tmpV[2]
+          }
+        }
+      }
+      Matrix.setIdentityM(local, 0)
+      Matrix.translateM(local, 0, tx, ty, tz)
+      val rm = quatToMat4(qx, qy, qz, qw)
+      val mul = FloatArray(16)
+      Matrix.multiplyMM(mul, 0, local, 0, rm, 0)
+      Matrix.scaleM(mul, 0, sx, sy, sz)
+      val p = nodeParents[idx]
+      if (p >= 0) {
+        computeGlobal(p, depth + 1)
+        Matrix.multiplyMM(globals[idx], 0, globals[p], 0, mul, 0)
+      } else {
+        System.arraycopy(mul, 0, globals[idx], 0, 16)
+      }
+      done[idx] = true
+    }
+    for (r in sceneRoots) computeGlobal(r, 0)
+    for (i in 0 until n) if (!done[i]) computeGlobal(i, 0)
+    val tmp1 = FloatArray(16)
+    for ((pi, prim) in gpuPrimitives.withIndex()) {
+      val prep = prim.prep
+      if (prep.skinIndex < 0) continue
+      val joints = prep.jointNodes ?: continue
+      val invBinds = prep.invBinds ?: continue
+      val base = prep.skinBaseMat ?: continue
+      val mats = FloatArray(64 * 16)
+      for (j in 0 until 64) mats[j * 16 + j] = 1f
+      val lim = minOf(joints.size, 64)
+      for (j in 0 until lim) {
+        Matrix.multiplyMM(tmp1, 0, globals[joints[j]], 0, invBinds, j * 16)
+        Matrix.multiplyMM(mats, j * 16, base, 0, tmp1, 0)
+      }
+      primJointMats[pi] = mats
+    }
+  }
+
   fun draw(shader: TexturedShaderProgram) {
     if (glTextureIds.isEmpty()) return
-    for (prim in gpuPrimitives) {
+    for ((pi, prim) in gpuPrimitives.withIndex()) {
       val texId = glTextureIds.getOrElse(prim.prep.textureIdx) { glTextureIds[0] }
       GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
       GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, prim.posNormVbo)
@@ -242,6 +394,23 @@ class GlbModel private constructor(
       if (shader.aUvLoc >= 0) {
         GLES20.glEnableVertexAttribArray(shader.aUvLoc)
         GLES20.glVertexAttribPointer(shader.aUvLoc, 2, GLES20.GL_FLOAT, false, 8, 0)
+      }
+      val skinned = prim.prep.skinIndex >= 0
+      GLES20.glUniform1f(shader.uUseSkinLoc, if (skinned) 1f else 0f)
+      if (skinned) {
+        primJointMats.getOrNull(pi)?.let { mats ->
+          GLES20.glUniformMatrix4fv(shader.uJointsLoc, 64, false, mats, 0)
+        }
+        if (shader.aJointLoc >= 0 && prim.jointVbo != 0) {
+          GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, prim.jointVbo)
+          GLES20.glEnableVertexAttribArray(shader.aJointLoc)
+          GLES20.glVertexAttribPointer(shader.aJointLoc, 4, GLES20.GL_FLOAT, false, 16, 0)
+        }
+        if (shader.aWeightLoc >= 0 && prim.weightVbo != 0) {
+          GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, prim.weightVbo)
+          GLES20.glEnableVertexAttribArray(shader.aWeightLoc)
+          GLES20.glVertexAttribPointer(shader.aWeightLoc, 4, GLES20.GL_FLOAT, false, 16, 0)
+        }
       }
       GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, prim.indexVbo)
       GLES20.glDrawElements(GLES20.GL_TRIANGLES, prim.indexCount, prim.indexType, 0)
@@ -266,8 +435,30 @@ class GlbModel private constructor(
     val wheelBaseNorm: FloatArray? = null,
     val wheelFloats: FloatArray? = null,
     val wheelBuffer: java.nio.FloatBuffer? = null,
+    val jointVbo: Int = 0,
+    val weightVbo: Int = 0,
   ) {
-    fun dispose() = GLES20.glDeleteBuffers(3, intArrayOf(posNormVbo, uvVbo, indexVbo), 0)
+    fun dispose() {
+      val all = intArrayOf(posNormVbo, uvVbo, indexVbo, jointVbo, weightVbo)
+        .filter { it != 0 }.toIntArray()
+      if (all.isNotEmpty()) GLES20.glDeleteBuffers(all.size, all, 0)
+    }
+  }
+
+  private class AnimChannel(
+    val node: Int,
+    val path: Int,
+    val times: FloatArray,
+    val values: FloatArray,
+    val step: Boolean,
+  )
+
+  private class AnimClip(
+    val name: String,
+    val channels: List<AnimChannel>,
+    val duration: Float,
+  ) {
+    val byNode: Map<Int, List<AnimChannel>> = channels.groupBy { it.node }
   }
 
   private class Prep(
@@ -279,6 +470,13 @@ class GlbModel private constructor(
     val nodeName: String = "",
     val isWheel: Boolean = false,
     val swingKind: Int = 0,
+    var skinIndex: Int = -1,
+    var jointsData: FloatArray? = null,
+    var weightsData: FloatArray? = null,
+    var invBinds: FloatArray? = null,
+    var jointNodes: IntArray? = null,
+    var skinBaseMat: FloatArray? = null,
+    var meshGlobalMat: FloatArray? = null,
     var wheelCenter: FloatArray = FloatArray(3),
   ) {
     val isAnimated: Boolean get() = isWheel || swingKind > 0
@@ -292,6 +490,12 @@ class GlbModel private constructor(
     val sizeX: Float,
     val sizeY: Float,
     val sizeZ: Float,
+    val animClips: List<AnimClip> = emptyList(),
+    val nodeParents: IntArray = IntArray(0),
+    val nodeBaseTrans: FloatArray = FloatArray(0),
+    val nodeBaseQuat: FloatArray = FloatArray(0),
+    val nodeBaseScale: FloatArray = FloatArray(0),
+    val sceneRoots: IntArray = IntArray(0),
   )
 
   companion object {
@@ -378,6 +582,27 @@ class GlbModel private constructor(
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbos[1])
         GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, p.uvs.size * 4, uvBuf, GLES20.GL_STATIC_DRAW)
 
+        var jointVbo = 0
+        var weightVbo = 0
+        val skinJoints = p.jointsData
+        val skinWeights = p.weightsData
+        if (skinJoints != null && skinWeights != null) {
+          val jv = IntArray(2)
+          GLES20.glGenBuffers(2, jv, 0)
+          jointVbo = jv[0]
+          weightVbo = jv[1]
+          val jb = ByteBuffer.allocateDirect(skinJoints.size * 4)
+            .order(ByteOrder.nativeOrder()).asFloatBuffer()
+            .apply { put(skinJoints); position(0) }
+          GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, jointVbo)
+          GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, skinJoints.size * 4, jb, GLES20.GL_STATIC_DRAW)
+          val wb = ByteBuffer.allocateDirect(skinWeights.size * 4)
+            .order(ByteOrder.nativeOrder()).asFloatBuffer()
+            .apply { put(skinWeights); position(0) }
+          GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, weightVbo)
+          GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, skinWeights.size * 4, wb, GLES20.GL_STATIC_DRAW)
+        }
+
         val maxIndex = p.indices.maxOrNull() ?: 0
         val indexType: Int
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, vbos[2])
@@ -401,11 +626,16 @@ class GlbModel private constructor(
           wheelBasePos = if (p.isAnimated) p.positions.copyOf() else null,
           wheelBaseNorm = if (p.isAnimated) p.normals.copyOf() else null,
           wheelFloats = wheelFloats, wheelBuffer = wheelBuffer,
+          jointVbo = jointVbo, weightVbo = weightVbo,
         )
       }
       GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
       GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
-      return GlbModel(gpuPrims, texIds, prepared.sizeX, prepared.sizeY, prepared.sizeZ)
+      return GlbModel(
+        gpuPrims, texIds, prepared.sizeX, prepared.sizeY, prepared.sizeZ,
+        prepared.animClips, prepared.nodeParents, prepared.nodeBaseTrans,
+        prepared.nodeBaseQuat, prepared.nodeBaseScale, prepared.sceneRoots,
+      )
     }
 
     private fun parseGlbBytes(
@@ -550,7 +780,7 @@ class GlbModel private constructor(
       val tmpVec = FloatArray(4)
       val tmpOut = FloatArray(4)
 
-      fun processMesh(meshIdx: Int, globalMat: FloatArray, nodeName: String) {
+      fun processMesh(meshIdx: Int, globalMat: FloatArray, nodeName: String, skinIdx: Int = -1) {
         if (meshIdx !in 0 until meshesArr.length()) return
         val primsArr = meshesArr.getJSONObject(meshIdx).getJSONArray("primitives")
         for (pi in 0 until primsArr.length()) {
@@ -577,6 +807,7 @@ class GlbModel private constructor(
             if (tmpOut[2] < minZ) minZ = tmpOut[2]
             if (tmpOut[2] > maxZ) maxZ = tmpOut[2]
           }
+          if (skinIdx >= 0) positions = rawPos
           val uvs = if (attrs.has("TEXCOORD_0")) {
             readFloatAccessor(accessors.getJSONObject(attrs.getInt("TEXCOORD_0")), bufferViews, binBuf, 2)
           } else {
@@ -592,6 +823,15 @@ class GlbModel private constructor(
             lowerName.contains("arm_r") || lowerName.contains("arm_right") -> 4
             else -> 0
           }
+          val effSwingKind = if (skinIdx >= 0) 0 else swingKind
+          val effIsWheel = isWheel && skinIdx < 0
+          var jointsData: FloatArray? = null
+          var weightsData: FloatArray? = null
+          if (skinIdx >= 0 && attrs.has("JOINTS_0") && attrs.has("WEIGHTS_0")) {
+            jointsData = readFloatAccessor(accessors.getJSONObject(attrs.getInt("JOINTS_0")), bufferViews, binBuf, 4)
+            weightsData = readFloatAccessor(accessors.getJSONObject(attrs.getInt("WEIGHTS_0")), bufferViews, binBuf, 4)
+          }
+          var createdPrep: Prep? = null
           val textureIdx = if (matIdx in matToTexIdx.indices) matToTexIdx[matIdx] else 0
           if (attrs.has("NORMAL")) {
             val rawNorm = readFloatAccessor(accessors.getJSONObject(attrs.getInt("NORMAL")), bufferViews, binBuf, 3)
@@ -605,13 +845,19 @@ class GlbModel private constructor(
               if (len > 1e-6f) { nx /= len; ny /= len; nz /= len } else { nx = 0f; ny = 1f; nz = 0f }
               normals[v3] = nx; normals[v3 + 1] = ny; normals[v3 + 2] = nz
             }
-            preparedPrims.add(Prep(positions, normals, uvs, indices, textureIdx, nodeName, isWheel, swingKind))
+            if (skinIdx >= 0) System.arraycopy(rawNorm, 0, normals, 0, normals.size)
+            val prepN = Prep(positions, normals, uvs, indices, textureIdx, nodeName, effIsWheel, effSwingKind)
+            preparedPrims.add(prepN)
+            createdPrep = prepN
           } else {
             // Missing normals: expand to flat-shaded triangles.
             val triCount = indices.size / 3
             val expPos = FloatArray(triCount * 9)
             val expNorm = FloatArray(triCount * 9)
             val expUv = FloatArray(triCount * 6)
+            val expJoints = if (jointsData != null) FloatArray(triCount * 12) else null
+            val expWeights = if (weightsData != null) FloatArray(triCount * 12) else null
+            val basePosForExpand = if (skinIdx >= 0) rawPos else positions
             for (t in 0 until triCount) {
               val i0 = indices[t * 3]; val i1 = indices[t * 3 + 1]; val i2 = indices[t * 3 + 2]
               if (i0 !in 0 until vertCount || i1 !in 0 until vertCount || i2 !in 0 until vertCount) continue
@@ -627,14 +873,36 @@ class GlbModel private constructor(
                 val src2 = corners[k] * 2
                 val dst9 = (t * 3 + k) * 3
                 val dst6 = (t * 3 + k) * 2
-                expPos[dst9] = positions[src3]; expPos[dst9 + 1] = positions[src3 + 1]; expPos[dst9 + 2] = positions[src3 + 2]
+                val src4 = corners[k] * 4
+                val dst12 = (t * 3 + k) * 4
+                expPos[dst9] = basePosForExpand[src3]; expPos[dst9 + 1] = basePosForExpand[src3 + 1]; expPos[dst9 + 2] = basePosForExpand[src3 + 2]
                 expNorm[dst9] = nx; expNorm[dst9 + 1] = ny; expNorm[dst9 + 2] = nz
                 expUv[dst6] = uvs[src2]; expUv[dst6 + 1] = uvs[src2 + 1]
+                if (expJoints != null && jointsData != null) {
+                  expJoints[dst12] = jointsData!![src4]; expJoints[dst12 + 1] = jointsData!![src4 + 1]
+                  expJoints[dst12 + 2] = jointsData!![src4 + 2]; expJoints[dst12 + 3] = jointsData!![src4 + 3]
+                }
+                if (expWeights != null && weightsData != null) {
+                  expWeights[dst12] = weightsData!![src4]; expWeights[dst12 + 1] = weightsData!![src4 + 1]
+                  expWeights[dst12 + 2] = weightsData!![src4 + 2]; expWeights[dst12 + 3] = weightsData!![src4 + 3]
+                }
               }
             }
+            if (expJoints != null) jointsData = expJoints
+            if (expWeights != null) weightsData = expWeights
             positions = expPos
             indices = IntArray(triCount * 3) { it }
-            preparedPrims.add(Prep(positions, expNorm, expUv, indices, textureIdx, nodeName, isWheel))
+            val prepF = Prep(positions, expNorm, expUv, indices, textureIdx, nodeName, effIsWheel, effSwingKind)
+            preparedPrims.add(prepF)
+            createdPrep = prepF
+          }
+          createdPrep?.let { prep ->
+            if (skinIdx >= 0) {
+              prep.skinIndex = skinIdx
+              prep.jointsData = jointsData
+              prep.weightsData = weightsData
+              prep.meshGlobalMat = globalMat.copyOf()
+            }
           }
         }
       }
@@ -656,7 +924,7 @@ class GlbModel private constructor(
         if (idx !in 0 until nodeCount || visited[idx]) return
         visited[idx] = true
         val node = nodesArr.getJSONObject(idx)
-        if (node.has("mesh")) processMesh(node.getInt("mesh"), globalMats[idx], node.optString("name", ""))
+        if (node.has("mesh")) processMesh(node.getInt("mesh"), globalMats[idx], node.optString("name", ""), node.optInt("skin", -1))
         node.optJSONArray("children")?.let { ch ->
           for (c in 0 until ch.length()) visit(ch.getInt(c))
         }
@@ -704,6 +972,7 @@ class GlbModel private constructor(
       val centerX = (minX + maxX) * 0.5f
       val centerZ = (minZ + maxZ) * 0.5f
       for (p in preparedPrims) {
+        if (p.skinIndex >= 0) continue
         var i = 0
         while (i + 2 < p.positions.size) {
           p.positions[i] = (p.positions[i] - centerX) * scale
@@ -736,7 +1005,190 @@ class GlbModel private constructor(
         if (p.swingKind in 1..4) p.wheelCenter[1] = kindTopY[p.swingKind]
       }
 
-      return Prepared(preparedPrims, cpuTextures, sizeX0 * scale, sizeY0 * scale, sizeZ0 * scale)
+      // Skin bindings: joint nodes + inverse bind matrices per skin.
+      val skinsArr = root.optJSONArray("skins")
+      if (skinsArr != null) {
+        for (p in preparedPrims) {
+          if (p.skinIndex < 0) continue
+          val skinObj = skinsArr.optJSONObject(p.skinIndex) ?: continue
+          val jointsArr = skinObj.optJSONArray("joints")
+          if (jointsArr != null) {
+            p.jointNodes = IntArray(jointsArr.length()) { jointsArr.getInt(it) }
+          }
+          if (skinObj.has("inverseBindMatrices")) {
+            p.invBinds = readFloatAccessor(
+              accessors.getJSONObject(skinObj.getInt("inverseBindMatrices")), bufferViews, binBuf, 16,
+            )
+          }
+        }
+      }
+
+      // Skinning base matrices: Norm * meshNodeGlobal.
+      run {
+        val normMat = FloatArray(16)
+        Matrix.setIdentityM(normMat, 0)
+        Matrix.scaleM(normMat, 0, scale, scale, scale)
+        Matrix.translateM(normMat, 0, -centerX, -minY, -centerZ)
+        for (p in preparedPrims) {
+          if (p.skinIndex < 0) continue
+          val mg = p.meshGlobalMat ?: continue
+          val base = FloatArray(16)
+          Matrix.multiplyMM(base, 0, normMat, 0, mg, 0)
+          p.skinBaseMat = base
+        }
+      }
+
+      // Node base TRS (for animation evaluation).
+      val baseTrans = FloatArray(nodeCount * 3)
+      val baseQuat = FloatArray(nodeCount * 4)
+      val baseScale = FloatArray(nodeCount * 3)
+      for (ni in 0 until nodeCount) {
+        baseQuat[ni * 4 + 3] = 1f
+        baseScale[ni * 3] = 1f
+        baseScale[ni * 3 + 1] = 1f
+        baseScale[ni * 3 + 2] = 1f
+        val nodeObj = nodesArr.getJSONObject(ni)
+        if (nodeObj.has("matrix")) {
+          val mArr = nodeObj.getJSONArray("matrix")
+          val m = FloatArray(16) { mArr.getDouble(it).toFloat() }
+          baseTrans[ni * 3] = m[12]
+          baseTrans[ni * 3 + 1] = m[13]
+          baseTrans[ni * 3 + 2] = m[14]
+          val sx = sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2])
+          val sy = sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6])
+          val sz = sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10])
+          baseScale[ni * 3] = sx
+          baseScale[ni * 3 + 1] = sy
+          baseScale[ni * 3 + 2] = sz
+          val r00 = if (sx > 1e-9f) m[0] / sx else 1f
+          val r10 = if (sx > 1e-9f) m[1] / sx else 0f
+          val r20 = if (sx > 1e-9f) m[2] / sx else 0f
+          val r01 = if (sy > 1e-9f) m[4] / sy else 0f
+          val r11 = if (sy > 1e-9f) m[5] / sy else 1f
+          val r21 = if (sy > 1e-9f) m[6] / sy else 0f
+          val r02 = if (sz > 1e-9f) m[8] / sz else 0f
+          val r12 = if (sz > 1e-9f) m[9] / sz else 0f
+          val r22 = if (sz > 1e-9f) m[10] / sz else 1f
+          val trace = r00 + r11 + r22
+          var qx = 0f
+          var qy = 0f
+          var qz = 0f
+          var qw = 1f
+          if (trace > 0f) {
+            val s = sqrt(trace + 1f) * 2f
+            qw = 0.25f * s
+            qx = (r21 - r12) / s
+            qy = (r02 - r20) / s
+            qz = (r10 - r01) / s
+          } else if (r00 > r11 && r00 > r22) {
+            val s = sqrt(1f + r00 - r11 - r22) * 2f
+            qw = (r21 - r12) / s
+            qx = 0.25f * s
+            qy = (r01 + r10) / s
+            qz = (r02 + r20) / s
+          } else if (r11 > r22) {
+            val s = sqrt(1f + r11 - r00 - r22) * 2f
+            qw = (r02 - r20) / s
+            qx = (r01 + r10) / s
+            qy = 0.25f * s
+            qz = (r12 + r21) / s
+          } else {
+            val s = sqrt(1f + r22 - r00 - r11) * 2f
+            qw = (r10 - r01) / s
+            qx = (r02 + r20) / s
+            qy = (r12 + r21) / s
+            qz = 0.25f * s
+          }
+          baseQuat[ni * 4] = qx
+          baseQuat[ni * 4 + 1] = qy
+          baseQuat[ni * 4 + 2] = qz
+          baseQuat[ni * 4 + 3] = qw
+        } else {
+          nodeObj.optJSONArray("translation")?.let { t ->
+            baseTrans[ni * 3] = t.getDouble(0).toFloat()
+            baseTrans[ni * 3 + 1] = t.getDouble(1).toFloat()
+            baseTrans[ni * 3 + 2] = t.getDouble(2).toFloat()
+          }
+          nodeObj.optJSONArray("rotation")?.let { r ->
+            baseQuat[ni * 4] = r.getDouble(0).toFloat()
+            baseQuat[ni * 4 + 1] = r.getDouble(1).toFloat()
+            baseQuat[ni * 4 + 2] = r.getDouble(2).toFloat()
+            baseQuat[ni * 4 + 3] = r.getDouble(3).toFloat()
+          }
+          nodeObj.optJSONArray("scale")?.let { s ->
+            baseScale[ni * 3] = s.getDouble(0).toFloat()
+            baseScale[ni * 3 + 1] = s.getDouble(1).toFloat()
+            baseScale[ni * 3 + 2] = s.getDouble(2).toFloat()
+          }
+        }
+      }
+
+      // Animation clips (LINEAR/STEP; CUBICSPLINE approximated by value keys).
+      val clips = mutableListOf<AnimClip>()
+      val animsArr = root.optJSONArray("animations")
+      if (animsArr != null) {
+        for (ai in 0 until animsArr.length()) {
+          val animObj = animsArr.getJSONObject(ai)
+          val samplersArr = animObj.getJSONArray("samplers")
+          val channelsArr = animObj.getJSONArray("channels")
+          val sampTimes = mutableListOf<FloatArray>()
+          val sampValues = mutableListOf<FloatArray>()
+          val sampStep = mutableListOf<Boolean>()
+          var duration = 0f
+          for (si in 0 until samplersArr.length()) {
+            val samp = samplersArr.getJSONObject(si)
+            val inAcc = accessors.getJSONObject(samp.getInt("input"))
+            val outAcc = accessors.getJSONObject(samp.getInt("output"))
+            val times = readFloatAccessor(inAcc, bufferViews, binBuf, 1)
+            if (times.isNotEmpty()) duration = maxOf(duration, times[times.size - 1])
+            val comps = when (outAcc.optString("type")) {
+              "SCALAR" -> 1
+              "VEC2" -> 2
+              "VEC4" -> 4
+              else -> 3
+            }
+            val interp = samp.optString("interpolation", "LINEAR")
+            val rawVals = readFloatAccessor(
+              outAcc, bufferViews, binBuf,
+              if (interp == "CUBICSPLINE") comps * 3 else comps,
+            )
+            val values = if (interp == "CUBICSPLINE") {
+              val cnt = times.size
+              FloatArray(cnt * comps) { idx ->
+                val key = idx / comps
+                val c = idx % comps
+                rawVals[key * comps * 3 + comps + c]
+              }
+            } else {
+              rawVals
+            }
+            sampTimes.add(times)
+            sampValues.add(values)
+            sampStep.add(interp == "STEP")
+          }
+          val channels = mutableListOf<AnimChannel>()
+          for (ci in 0 until channelsArr.length()) {
+            val chObj = channelsArr.getJSONObject(ci)
+            val target = chObj.getJSONObject("target")
+            val path = when (target.optString("path")) {
+              "translation" -> 0
+              "rotation" -> 1
+              "scale" -> 2
+              else -> -1
+            }
+            if (path < 0 || !target.has("node")) continue
+            val sIdx = chObj.getInt("sampler")
+            if (sIdx !in sampTimes.indices) continue
+            channels.add(AnimChannel(target.getInt("node"), path, sampTimes[sIdx], sampValues[sIdx], sampStep[sIdx]))
+          }
+          clips.add(AnimClip(animObj.optString("name", "clip$ai"), channels, duration))
+        }
+      }
+
+      return Prepared(
+        preparedPrims, cpuTextures, sizeX0 * scale, sizeY0 * scale, sizeZ0 * scale,
+        clips, nodeParent, baseTrans, baseQuat, baseScale, roots.toIntArray(),
+      )
     }
 
     private fun decodeScaledBitmap(bytes: ByteArray, offset: Int, length: Int, maxDim: Int): Bitmap? {
