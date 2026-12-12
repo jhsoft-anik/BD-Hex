@@ -7,7 +7,10 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -186,42 +189,68 @@ class TrafficSystem(models: Map<String, GlbModel>) {
    * dodge away from the player; returns the strongest push-out
    * direction for the player, or null when there is no contact.
    */
-  fun collidePlayer(px: Float, pz: Float, pr: Float): PlayerHit? {
+  fun collidePlayer(px: Float, pz: Float, pYaw: Float, pr: Float): PlayerHit? {
+    val pfx = sin(pYaw)
+    val pfz = cos(pYaw)
+    val p1x = px + pfx * 1.15f
+    val p1z = pz + pfz * 1.15f
+    val p2x = px - pfx * 1.15f
+    val p2z = pz - pfz * 1.15f
     var best: PlayerHit? = null
     var bestPen = 0f
+
+    fun test(ax: Float, az: Float, ayaw: Float, radius: Float): PlayerHit? {
+      val hl = radius * 1.4f
+      val hw = radius * 0.62f
+      val r = pr + hw + 0.17f
+      val afx = sin(ayaw)
+      val afz = cos(ayaw)
+      var localBest: PlayerHit? = null
+      var localPen = 0f
+      for (s in floatArrayOf(1f, -1f)) {
+        val acx = ax + afx * hl * 0.52f * s
+        val acz = az + afz * hl * 0.52f * s
+        for ((pcx, pcz) in arrayOf(p1x to p1z, p2x to p2z)) {
+          val dx = pcx - acx
+          val dz = pcz - acz
+          val d2 = dx * dx + dz * dz
+          if (d2 < r * r && d2 > 1e-6f) {
+            val d = sqrt(d2)
+            val pen = r - d
+            if (pen > localPen) {
+              localPen = pen
+              localBest = PlayerHit(dx / d, dz / d, pen)
+            }
+          }
+        }
+      }
+      return localBest
+    }
+
     for (a in highwayAgents) {
-      val rr = pr + a.radius
+      if (abs(a.x - px) > 9f || abs(a.z - pz) > 9f) continue
+      val hit = test(a.x, a.z, a.yaw, a.radius) ?: continue
+      a.slowTimer = 0.9f
+      val lx = cos(a.yaw)
+      val lz = -sin(a.yaw)
       val dx = px - a.x
       val dz = pz - a.z
-      val d2 = dx * dx + dz * dz
-      if (d2 < rr * rr && d2 > 1e-6f) {
-        val d = kotlin.math.sqrt(d2)
-        val pen = rr - d
-        a.slowTimer = 0.9f
-        val lx = kotlin.math.cos(a.yaw)
-        val lz = -kotlin.math.sin(a.yaw)
-        val dot = dx * lx + dz * lz
-        a.dodge = (if (dot >= 0f) -1f else 1f) * 1.25f
-        if (pen > bestPen) {
-          bestPen = pen
-          best = PlayerHit(dx / d, dz / d, pen)
-        }
+      val dot = dx * lx + dz * lz
+      a.dodge = (if (dot >= 0f) -1f else 1f) * 1.25f
+      if (hit.penetration > bestPen) {
+        bestPen = hit.penetration
+        best = hit
       }
     }
     for (a in cityAgents) {
-      val rr = pr + a.radius
+      if (abs(a.x - px) > 9f || abs(a.z - pz) > 9f) continue
+      val hit = test(a.x, a.z, a.yaw, a.radius) ?: continue
+      a.slowTimer = 0.9f
       val dx = px - a.x
-      val dz = pz - a.z
-      val d2 = dx * dx + dz * dz
-      if (d2 < rr * rr && d2 > 1e-6f) {
-        val d = kotlin.math.sqrt(d2)
-        val pen = rr - d
-        a.slowTimer = 0.9f
-        a.dodgeX = if (dx >= 0f) -1.1f else 1.1f
-        if (pen > bestPen) {
-          bestPen = pen
-          best = PlayerHit(dx / d, dz / d, pen)
-        }
+      a.dodgeX = if (dx >= 0f) -1.1f else 1.1f
+      if (hit.penetration > bestPen) {
+        bestPen = hit.penetration
+        best = hit
       }
     }
     return best
@@ -260,6 +289,30 @@ class TrafficSystem(models: Map<String, GlbModel>) {
       val yB = RoadNetwork.edgeSampleAt(a.edgeIdx, sB).y
       a.pitchDeg = -Math.toDegrees(atan2(yF - yB, 4.8f).toDouble()).toFloat()
       a.wheelAngle += a.speed * a.speedScale * dt / a.wheelRadius
+    }
+
+    // Keep same-edge same-direction vehicles from overlapping: the
+    // trailing vehicle slows and is clamped behind the one ahead.
+    for (i in highwayAgents.indices) {
+      val a = highwayAgents[i]
+      val lenA = RoadNetwork.edgeLength(a.edgeIdx)
+      val pa = if (a.dirSign > 0) a.s else lenA - a.s
+      for (j in i + 1 until highwayAgents.size) {
+        val b = highwayAgents[j]
+        if (a.edgeIdx != b.edgeIdx || a.dirSign != b.dirSign) continue
+        val pb = if (b.dirSign > 0) b.s else lenA - b.s
+        val gap = 7.5f
+        if (abs(pa - pb) >= gap) continue
+        if (pa < pb) {
+          if (a.slowTimer < 0.25f) a.slowTimer = 0.25f
+          val np = (pb - 6.5f).coerceAtLeast(0f)
+          if (pa > np) a.s = if (a.dirSign > 0) np else lenA - np
+        } else {
+          if (b.slowTimer < 0.25f) b.slowTimer = 0.25f
+          val np = (pa - 6.5f).coerceAtLeast(0f)
+          if (pb > np) b.s = if (b.dirSign > 0) np else lenA - np
+        }
+      }
     }
 
     for (a in cityAgents) {

@@ -351,6 +351,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       camY += (desiredY - camY) * k
       camZ += (desiredZ - camZ) * k
     }
+    val minCamY = TerrainBuilder.heightAt(camX, camZ) + 1.3f
+    if (camY < minCamY) camY = minCamY
   }
 
   /** Finger-drag camera orbit (called from the UI thread). */
@@ -366,7 +368,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   }
 
   private fun checkTrafficCollisions() {
-    val hit = trafficSystem?.collidePlayer(carX, carZ, 1.45f) ?: return
+    val hit = trafficSystem?.collidePlayer(carX, carZ, carYaw, 1.12f) ?: return
     carX += hit.nx * hit.penetration
     carZ += hit.nz * hit.penetration
     carSpeed *= 0.35f
