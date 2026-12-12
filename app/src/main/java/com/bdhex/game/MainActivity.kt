@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,6 +70,9 @@ class MainActivity : ComponentActivity() {
         var missionTargetZ by remember { mutableStateOf(0f) }
         var missionHasTarget by remember { mutableStateOf(false) }
         var onFootUi by remember { mutableStateOf(false) }
+        var sprintUi by remember { mutableStateOf(false) }
+        var menuVisible by remember { mutableStateOf(true) }
+        var selectedVariant by remember { mutableIntStateOf(0) }
         var menuOpen by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
           while (true) {
@@ -82,6 +86,8 @@ class MainActivity : ComponentActivity() {
             missionTargetZ = gameRenderer.targetZ
             missionHasTarget = gameRenderer.hasMissionTarget
             onFootUi = gameRenderer.isOnFoot
+            sprintUi = gameRenderer.sprintActiveUi
+            selectedVariant = gameRenderer.playerVariantIndex
             delay(150)
           }
         }
@@ -270,19 +276,37 @@ class MainActivity : ComponentActivity() {
             )
           }
 
-          Surface(
-            shape = CircleShape,
-            color = Color(0xCC0B1D26),
+          Row(
             modifier = Modifier
               .align(Alignment.BottomCenter)
-              .padding(bottom = 108.dp)
-              .clickable { gameRenderer.toggleVehicleMode() },
+              .padding(bottom = 104.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            Text(
-              text = if (onFootUi) "🚕" else "🚶",
-              style = MaterialTheme.typography.titleLarge,
-              modifier = Modifier.padding(14.dp),
-            )
+            Surface(
+              shape = CircleShape,
+              color = if (sprintUi) Color(0xFF2E7D32) else Color(0xCC0B1D26),
+              modifier = Modifier.clickable { gameRenderer.toggleSprint() },
+            ) {
+              Text("🏃", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(13.dp))
+            }
+            Surface(
+              shape = CircleShape,
+              color = Color(0xCC0B1D26),
+              modifier = Modifier.clickable { gameRenderer.toggleVehicleMode() },
+            ) {
+              Text(
+                text = if (onFootUi) "🚕" else "🚶",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(14.dp),
+              )
+            }
+            Surface(
+              shape = CircleShape,
+              color = Color(0xCC0B1D26),
+              modifier = Modifier.clickable { gameRenderer.queueJump() },
+            ) {
+              Text("🦘", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(13.dp))
+            }
           }
 
           Row(
@@ -305,6 +329,75 @@ class MainActivity : ComponentActivity() {
               TouchButton("▼", onPress = { gameRenderer.inputThrottle = -1f }, onRelease = { gameRenderer.inputThrottle = 0f })
             }
           }
+
+          if (menuVisible) {
+            Box(
+              modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xB30B1D26)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                  "BD HEX",
+                  color = Color.White,
+                  style = MaterialTheme.typography.displayMedium,
+                  fontWeight = FontWeight.Black,
+                )
+                Text(
+                  "বাংলাদেশের ওপেন ওয়ার্ল্ড",
+                  color = Color(0xFF9FC3D8),
+                  style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                  "ক্যারেক্টার বাছাই করো",
+                  color = Color.White,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.padding(top = 26.dp),
+                )
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(14.dp),
+                  modifier = Modifier.padding(top = 10.dp),
+                ) {
+                  listOf(Color(0xFF14685C), Color(0xFF9E2B25), Color(0xFFCC9E26)).forEachIndexed { idx, c ->
+                    Surface(
+                      shape = CircleShape,
+                      color = c,
+                      border = if (selectedVariant == idx) BorderStroke(3.dp, Color.White) else null,
+                      modifier = Modifier
+                        .size(56.dp)
+                        .clickable {
+                          selectedVariant = idx
+                          gameRenderer.setPlayerVariant(idx)
+                        },
+                    ) { }
+                  }
+                }
+                Surface(
+                  shape = RoundedCornerShape(16.dp),
+                  color = Color(0xFFFFC53D),
+                  modifier = Modifier
+                    .padding(top = 30.dp)
+                    .clickable { menuVisible = false },
+                ) {
+                  Text(
+                    "▶  খেলা শুরু",
+                    color = Color(0xFF0B1D26),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.padding(horizontal = 34.dp, vertical = 14.dp),
+                  )
+                }
+                Text(
+                  "🚶 নামা/ওঠা · 🏃 দৌড় · 🦘 লাফ — কীবোর্ডে E / Shift / Space",
+                  color = Color(0xFF9FC3D8),
+                  style = MaterialTheme.typography.bodySmall,
+                  modifier = Modifier.padding(top = 16.dp),
+                )
+              }
+            }
+          }
         }
       }
     }
@@ -313,6 +406,9 @@ class MainActivity : ComponentActivity() {
   override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
     if (keyCode == KeyEvent.KEYCODE_E && event?.repeatCount == 0) {
       renderer?.toggleVehicleMode()
+    }
+    if (keyCode == KeyEvent.KEYCODE_SPACE && event?.repeatCount == 0) {
+      renderer?.queueJump()
     }
     if (pressedKeys.add(keyCode)) applyKeys()
     return super.onKeyDown(keyCode, event)
@@ -336,6 +432,7 @@ class MainActivity : ComponentActivity() {
       KeyEvent.KEYCODE_DPAD_DOWN in pressedKeys || KeyEvent.KEYCODE_S in pressedKeys -> -1f
       else -> r.inputThrottle
     }
+    r.shiftHeld = KeyEvent.KEYCODE_SHIFT_LEFT in pressedKeys || KeyEvent.KEYCODE_SHIFT_RIGHT in pressedKeys
   }
 }
 

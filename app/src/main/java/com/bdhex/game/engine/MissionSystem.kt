@@ -1,5 +1,6 @@
 package com.bdhex.game.engine
 
+import android.content.Context
 import com.bdhex.game.world.District
 import com.bdhex.game.world.GeoMap
 import kotlin.math.hypot
@@ -10,12 +11,14 @@ import kotlin.random.Random
  * another district for a distance-based cash reward. Chains forever.
  * Pure state — the renderer draws the marker, Compose shows [text].
  */
-class MissionSystem {
+class MissionSystem(appContext: Context) {
 
   private val rnd = Random(99)
+  private val prefs = appContext.getSharedPreferences("bdhex_game", Context.MODE_PRIVATE)
 
   @Volatile var text: String = "Mission loading…"
-  @Volatile var money: Int = 0
+  @Volatile var money: Int = prefs.getInt("money", 0)
+  @Volatile var missionsDone: Int = prefs.getInt("missions", 0)
   @Volatile var hasTarget: Boolean = false
 
   private var stagePickup: Boolean = true
@@ -40,6 +43,8 @@ class MissionSystem {
         text = "🚚 Deliver → ${toDistrict?.name ?: "?"}"
       } else {
         money += reward
+        missionsDone++
+        prefs.edit().putInt("money", money).putInt("missions", missionsDone).apply()
         beginPickup(toDistrict ?: GeoMap.nearestDistrict(carX, carZ))
       }
       return

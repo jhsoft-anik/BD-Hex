@@ -33,6 +33,13 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   @Volatile var speedKmh: Int = 0
   @Volatile var districtName: String = "Dhaka"
   @Volatile var isOnFoot: Boolean = false
+  @Volatile var sprintToggle: Boolean = false
+  @Volatile var shiftHeld: Boolean = false
+  @Volatile var sprintActiveUi: Boolean = false
+  private var footVy: Float = 0f
+  private var jumpOffset: Float = 0f
+  private var grounded: Boolean = true
+  @Volatile private var pendingJump: Boolean = false
   private var onFoot: Boolean = false
   private var footX: Float = 0f
   private var footZ: Float = 0f
@@ -78,6 +85,9 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private var models: Map<String, GlbModel> = emptyMap()
   private var taxiModel: GlbModel? = null
   private var playerModel: GlbModel? = null
+  private var playerVariants: List<GlbModel> = emptyList()
+  @Volatile var playerVariantIndex: Int = 0
+  private var pedestrianSystem: PedestrianSystem? = null
   private var trafficSystem: TrafficSystem? = null
   private var missionSystem: MissionSystem? = null
 
@@ -139,9 +149,17 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     }
     models = loaded
     taxiModel = loaded["vehicles/car_taxi.glb"]
-    playerModel = loaded["characters/player.glb"]
+    playerVariants = listOfNotNull(
+      loaded["characters/person.glb"],
+      loaded["characters/person2.glb"],
+      loaded["characters/person3.glb"],
+    )
+    val savedVariant = appContext.getSharedPreferences("bdhex_game", Context.MODE_PRIVATE).getInt("variant", 0)
+    playerVariantIndex = savedVariant.coerceIn(0, maxOf(0, playerVariants.size - 1))
+    playerModel = playerVariants.getOrNull(playerVariantIndex)
     trafficSystem = TrafficSystem(loaded)
-    missionSystem = MissionSystem()
+    missionSystem = MissionSystem(appContext)
+    pedestrianSystem = PedestrianSystem(loaded)
   }
 
   private fun compileShader(type: Int, code: String): Int {
@@ -457,6 +475,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     lastNs = now
     updateCar(dt)
     trafficSystem?.update(dt)
+    pedestrianSystem?.update(dt)
     missionSystem?.update(if (onFoot) footX else carX, if (onFoot) footZ else carZ)
     missionSystem?.let {
       targetX = it.markerX()
@@ -472,6 +491,23 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   /** Queue enter/exit car (called from the UI thread). */
   fun toggleVehicleMode() {
     pendingVehicleToggle = true
+  }
+
+  fun toggleSprint() {
+    sprintToggle = !sprintToggle
+  }
+
+  fun queueJump() {
+    pendingJump = true
+  }
+
+  fun setPlayerVariant(index: Int) {
+    if (index in playerVariants.indices) {
+      playerVariantIndex = index
+      playerModel = playerVariants[index]
+      appContext.getSharedPreferences("bdhex_game", Context.MODE_PRIVATE)
+        .edit().putInt("variant", index).apply()
+    }
   }
 
   private fun updateCar(dt: Float) {
@@ -579,12 +615,35 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     val throttle = inputThrottle.coerceIn(-1f, 1f)
     val steer = inputSteer.coerceIn(-1f, 1f)
     footYaw -= steer * 2.2f * dt
+    val groundH = RoadNetwork.surfaceHeightAt(footX, footZ)
+    val riverD = TerrainBuilder.riverDistanceAt(footX, footZ)
+    val swimming = (riverD < 9f && groundH < 0.3f) || groundH < -0.5f
+    val sprintingNow = (sprintToggle || shiftHeld) && !swimming
+    val fwdMax = if (swimming) 2.4f else if (sprintingNow) 9.5f else 4.6f
     val speed = when {
-      throttle > 0.05f -> throttle * 4.6f
+      throttle > 0.05f -> throttle * fwdMax
       throttle < -0.05f -> throttle * 2.0f
       else -> 0f
     }
+    sprintActiveUi = sprintingNow
     footSpeedNow = speed
+    // Jump physics (grounded only, not while swimming).
+    if (pendingJump) {
+      pendingJump = false
+      if (grounded && !swimming) {
+        footVy = 7.2f
+        grounded = false
+      }
+    }
+    if (!grounded) {
+      footVy -= 22f * dt
+      jumpOffset += footVy * dt
+      if (jumpOffset <= 0f) {
+        jumpOffset = 0f
+        footVy = 0f
+        grounded = true
+      }
+    }
     val steps = 2
     val subDt = dt / steps
     for (s in 0 until steps) {
@@ -596,8 +655,14 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       footX = pushed[0]
       footZ = pushed[1]
     }
-    footY = maxOf(RoadNetwork.surfaceHeightAt(footX, footZ), -0.6f)
-    walkPhase += abs(speed) * dt * 2.4f
+    val groundNow = RoadNetwork.surfaceHeightAt(footX, footZ)
+    footY = if (swimming) {
+      val waterY = if (riverD < 20f) maxOf(groundNow, 0.35f) else -1.9f
+      waterY - 0.55f
+    } else {
+      maxOf(groundNow, -0.6f)
+    }
+    walkPhase += abs(speed) * dt * 4.4f
     speedKmh = (abs(speed) * 3.6f).toInt()
     playerX = footX
     playerZ = footZ
@@ -780,6 +845,10 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       if (model.hasWheels) model.updateWheelSpin(wheel)
       drawGlb(model, x, y, z, yawDeg, 1f, pitchDeg)
     }
+    pedestrianSystem?.draw { model, x, y, z, yawDeg, pitchDeg, phase ->
+      if (model.hasLimbs) model.updateLimbSwing(phase)
+      drawGlb(model, x, y, z, yawDeg, 1f, pitchDeg)
+    }
 
     taxiModel?.let { taxi ->
       if (taxi.hasWheels) taxi.updateWheelSpin(wheelAngle)
@@ -789,8 +858,9 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     }
     if (onFoot) {
       playerModel?.let { pm ->
+        if (pm.hasLimbs) pm.updateLimbSwing(if (abs(footSpeedNow) > 0.1f) walkPhase else 0f)
         val bob = if (abs(footSpeedNow) > 0.1f) abs(sin(walkPhase)) * 0.07f else 0f
-        drawGlb(pm, footX, footY + bob, footZ, Math.toDegrees(footYaw.toDouble()).toFloat(), 1f)
+        drawGlb(pm, footX, footY + bob + jumpOffset, footZ, Math.toDegrees(footYaw.toDouble()).toFloat(), 1f)
       }
     }
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
