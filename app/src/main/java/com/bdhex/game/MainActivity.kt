@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
         var missionTargetX by remember { mutableStateOf(0f) }
         var missionTargetZ by remember { mutableStateOf(0f) }
         var missionHasTarget by remember { mutableStateOf(false) }
+        var onFootUi by remember { mutableStateOf(false) }
         var menuOpen by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
           while (true) {
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
             missionTargetX = gameRenderer.targetX
             missionTargetZ = gameRenderer.targetZ
             missionHasTarget = gameRenderer.hasMissionTarget
+            onFootUi = gameRenderer.isOnFoot
             delay(150)
           }
         }
@@ -268,6 +270,21 @@ class MainActivity : ComponentActivity() {
             )
           }
 
+          Surface(
+            shape = CircleShape,
+            color = Color(0xCC0B1D26),
+            modifier = Modifier
+              .align(Alignment.BottomCenter)
+              .padding(bottom = 108.dp)
+              .clickable { gameRenderer.toggleVehicleMode() },
+          ) {
+            Text(
+              text = if (onFootUi) "🚕" else "🚶",
+              style = MaterialTheme.typography.titleLarge,
+              modifier = Modifier.padding(14.dp),
+            )
+          }
+
           Row(
             modifier = Modifier
               .align(Alignment.BottomCenter)
@@ -294,6 +311,9 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+    if (keyCode == KeyEvent.KEYCODE_E && event?.repeatCount == 0) {
+      renderer?.toggleVehicleMode()
+    }
     if (pressedKeys.add(keyCode)) applyKeys()
     return super.onKeyDown(keyCode, event)
   }

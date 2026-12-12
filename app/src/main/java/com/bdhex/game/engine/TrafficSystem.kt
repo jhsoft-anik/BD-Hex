@@ -191,13 +191,13 @@ class TrafficSystem(models: Map<String, GlbModel>) {
    * dodge away from the player; returns the strongest push-out
    * direction for the player, or null when there is no contact.
    */
-  fun collidePlayer(px: Float, pz: Float, pYaw: Float, pr: Float): PlayerHit? {
+  fun collidePlayer(px: Float, pz: Float, pYaw: Float, pr: Float, pHalfLen: Float): PlayerHit? {
     val pfx = sin(pYaw)
     val pfz = cos(pYaw)
-    val p1x = px + pfx * 1.15f
-    val p1z = pz + pfz * 1.15f
-    val p2x = px - pfx * 1.15f
-    val p2z = pz - pfz * 1.15f
+    val p1x = px + pfx * pHalfLen
+    val p1z = pz + pfz * pHalfLen
+    val p2x = px - pfx * pHalfLen
+    val p2z = pz - pfz * pHalfLen
     var best: PlayerHit? = null
     var bestPen = 0f
 

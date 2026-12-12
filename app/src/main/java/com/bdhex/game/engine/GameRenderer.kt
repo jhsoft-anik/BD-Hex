@@ -32,6 +32,15 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   @Volatile var inputThrottle: Float = 0f
   @Volatile var speedKmh: Int = 0
   @Volatile var districtName: String = "Dhaka"
+  @Volatile var isOnFoot: Boolean = false
+  private var onFoot: Boolean = false
+  private var footX: Float = 0f
+  private var footZ: Float = 0f
+  private var footYaw: Float = 0f
+  private var footY: Float = 0f
+  private var footSpeedNow: Float = 0f
+  private var walkPhase: Float = 0f
+  @Volatile private var pendingVehicleToggle: Boolean = false
   @Volatile var playerX: Float = 0f
   @Volatile var targetX: Float = 0f
   @Volatile var targetZ: Float = 0f
@@ -68,6 +77,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private lateinit var texturedShader: TexturedShaderProgram
   private var models: Map<String, GlbModel> = emptyMap()
   private var taxiModel: GlbModel? = null
+  private var playerModel: GlbModel? = null
   private var trafficSystem: TrafficSystem? = null
   private var missionSystem: MissionSystem? = null
 
@@ -129,6 +139,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     }
     models = loaded
     taxiModel = loaded["vehicles/car_taxi.glb"]
+    playerModel = loaded["characters/player.glb"]
     trafficSystem = TrafficSystem(loaded)
     missionSystem = MissionSystem()
   }
@@ -446,7 +457,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     lastNs = now
     updateCar(dt)
     trafficSystem?.update(dt)
-    missionSystem?.update(carX, carZ)
+    missionSystem?.update(if (onFoot) footX else carX, if (onFoot) footZ else carZ)
     missionSystem?.let {
       targetX = it.markerX()
       targetZ = it.markerZ()
@@ -456,6 +467,11 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     }
     checkTrafficCollisions()
     render()
+  }
+
+  /** Queue enter/exit car (called from the UI thread). */
+  fun toggleVehicleMode() {
+    pendingVehicleToggle = true
   }
 
   private fun updateCar(dt: Float) {
@@ -473,6 +489,39 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       camHeightOff = 0f
       curCamYaw = 0f
       camInit = false
+      footX = carX
+      footZ = carZ
+      footYaw = carYaw
+      footY = carY
+    }
+    if (pendingVehicleToggle) {
+      pendingVehicleToggle = false
+      if (onFoot) {
+        val dxc = footX - carX
+        val dzc = footZ - carZ
+        if (sqrt(dxc * dxc + dzc * dzc) < 4.5f) {
+          onFoot = false
+          isOnFoot = false
+          carYaw = footYaw
+          carSpeed = 0f
+        }
+      } else {
+        onFoot = true
+        isOnFoot = true
+        val lx = cos(carYaw)
+        val lz = -sin(carYaw)
+        footX = carX + lx * 2.1f
+        footZ = carZ + lz * 2.1f
+        footYaw = carYaw
+        footY = RoadNetwork.surfaceHeightAt(footX, footZ)
+        camYawOffTarget = 0f
+        camHeightOffTarget = 0f
+      }
+    }
+    if (onFoot) {
+      updateFoot(dt)
+      updateEntityCamera(dt)
+      return
     }
     val throttle = inputThrottle.coerceIn(-1f, 1f)
     val maxSpeed = 21f
@@ -523,7 +572,49 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       districtName = GeoMap.nearestDistrict(carX, carZ).name
     }
 
-    // Chase camera (smoothed, with finger-orbit offset + bump shake).
+    updateEntityCamera(dt)
+  }
+
+  private fun updateFoot(dt: Float) {
+    val throttle = inputThrottle.coerceIn(-1f, 1f)
+    val steer = inputSteer.coerceIn(-1f, 1f)
+    footYaw -= steer * 2.2f * dt
+    val speed = when {
+      throttle > 0.05f -> throttle * 4.6f
+      throttle < -0.05f -> throttle * 2.0f
+      else -> 0f
+    }
+    footSpeedNow = speed
+    val steps = 2
+    val subDt = dt / steps
+    for (s in 0 until steps) {
+      footX += sin(footYaw) * speed * subDt
+      footZ += cos(footYaw) * speed * subDt
+      footX = footX.coerceIn(-1680f, 1680f)
+      footZ = footZ.coerceIn(-1980f, 1980f)
+      val pushed = pushOutCore(footX, footZ, 0.45f)
+      footX = pushed[0]
+      footZ = pushed[1]
+    }
+    footY = maxOf(RoadNetwork.surfaceHeightAt(footX, footZ), -0.6f)
+    walkPhase += abs(speed) * dt * 2.4f
+    speedKmh = (abs(speed) * 3.6f).toInt()
+    playerX = footX
+    playerZ = footZ
+    districtTimer += dt
+    if (districtTimer > 0.3f) {
+      districtTimer = 0f
+      districtName = GeoMap.nearestDistrict(footX, footZ).name
+    }
+  }
+
+  private fun updateEntityCamera(dt: Float) {
+    val entX = if (onFoot) footX else carX
+    val entZ = if (onFoot) footZ else carZ
+    val entYaw = if (onFoot) footYaw else carYaw
+    val entY = if (onFoot) footY else carY
+    val backDist = if (onFoot) 5.2f else 11f
+    val upDist = if (onFoot) 2.6f else 5.2f
     var yawDiff = (camYawOffTarget - camYawOff) % (2f * PI.toFloat())
     if (yawDiff > PI) yawDiff -= 2f * PI.toFloat()
     if (yawDiff < -PI) yawDiff += 2f * PI.toFloat()
@@ -531,14 +622,14 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     camHeightOff += (camHeightOffTarget - camHeightOff) * minOf(1f, dt * 8f)
     if (shake > 0f) shake = maxOf(0f, shake - dt * 1.1f)
     shakeTime += dt
-    curCamYaw = carYaw + camYawOff
+    curCamYaw = entYaw + camYawOff
     val fx = sin(curCamYaw)
     val fz = cos(curCamYaw)
     val shakeX = sin(shakeTime * 39f) * shake * 0.16f
     val shakeZ = cos(shakeTime * 47f) * shake * 0.16f
-    val desiredX = carX - fx * 11f + shakeX
-    val desiredZ = carZ - fz * 11f + shakeZ
-    val desiredY = carY + 5.2f + camHeightOff
+    val desiredX = entX - fx * backDist + shakeX
+    val desiredZ = entZ - fz * backDist + shakeZ
+    val desiredY = entY + upDist + camHeightOff * (if (onFoot) 0.5f else 1f)
     if (!camInit) {
       camX = desiredX; camY = desiredY; camZ = desiredZ
       camInit = true
@@ -565,43 +656,65 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   }
 
   private fun checkTrafficCollisions() {
-    val hit = trafficSystem?.collidePlayer(carX, carZ, carYaw, 1.12f) ?: return
-    carX += hit.nx * hit.penetration
-    carZ += hit.nz * hit.penetration
-    carSpeed *= 0.35f
-    shake = 0.55f
+    val ex = if (onFoot) footX else carX
+    val ez = if (onFoot) footZ else carZ
+    val eyaw = if (onFoot) footYaw else carYaw
+    val pr = if (onFoot) 0.42f else 1.12f
+    val phl = if (onFoot) 0f else 1.15f
+    val hit = trafficSystem?.collidePlayer(ex, ez, eyaw, pr, phl) ?: return
+    if (onFoot) {
+      footX += hit.nx * hit.penetration
+      footZ += hit.nz * hit.penetration
+      shake = 0.3f
+    } else {
+      carX += hit.nx * hit.penetration
+      carZ += hit.nz * hit.penetration
+      carSpeed *= 0.35f
+      shake = 0.55f
+    }
   }
 
-  private fun pushOutColliders() {
-    val radius = 1.15f
+  /** Pushes a point out of all AABBs; returns corrected (x, z). */
+  private fun pushOutCore(xIn: Float, zIn: Float, radius: Float): FloatArray {
+    var x = xIn
+    var z = zIn
     for (c in CityScene.colliders) {
-      val closestX = carX.coerceIn(c.minX, c.maxX)
-      val closestZ = carZ.coerceIn(c.minZ, c.maxZ)
-      val dx = carX - closestX
-      val dz = carZ - closestZ
+      val closestX = x.coerceIn(c.minX, c.maxX)
+      val closestZ = z.coerceIn(c.minZ, c.maxZ)
+      val dx = x - closestX
+      val dz = z - closestZ
       val d2 = dx * dx + dz * dz
       if (d2 < radius * radius) {
         if (d2 > 1e-6f) {
           val d = sqrt(d2)
-          carX = closestX + dx / d * radius
-          carZ = closestZ + dz / d * radius
+          x = closestX + dx / d * radius
+          z = closestZ + dz / d * radius
         } else {
           // Centre inside the box: push out along the smallest penetration axis.
-          val pushLeft = carX - c.minX
-          val pushRight = c.maxX - carX
-          val pushNear = carZ - c.minZ
-          val pushFar = c.maxZ - carZ
+          val pushLeft = x - c.minX
+          val pushRight = c.maxX - x
+          val pushNear = z - c.minZ
+          val pushFar = c.maxZ - z
           val m = minOf(pushLeft, pushRight, pushNear, pushFar)
           when (m) {
-            pushLeft -> carX = c.minX - radius
-            pushRight -> carX = c.maxX + radius
-            pushNear -> carZ = c.minZ - radius
-            else -> carZ = c.maxZ + radius
+            pushLeft -> x = c.minX - radius
+            pushRight -> x = c.maxX + radius
+            pushNear -> z = c.minZ - radius
+            else -> z = c.maxZ + radius
           }
         }
-        carSpeed *= 0.55f
       }
     }
+    return floatArrayOf(x, z)
+  }
+
+  private fun pushOutColliders() {
+    val beforeX = carX
+    val beforeZ = carZ
+    val pushed = pushOutCore(carX, carZ, 1.15f)
+    if (pushed[0] != beforeX || pushed[1] != beforeZ) carSpeed *= 0.55f
+    carX = pushed[0]
+    carZ = pushed[1]
   }
 
   private fun render() {
@@ -610,10 +723,15 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
 
     val fx = sin(curCamYaw)
     val fz = cos(curCamYaw)
+    val entX = if (onFoot) footX else carX
+    val entZ = if (onFoot) footZ else carZ
+    val entY = if (onFoot) footY else carY
+    val lookAhead = if (onFoot) 2.5f else 7f
+    val lookUp = if (onFoot) 1.2f else 1.4f
     Matrix.setLookAtM(
       view, 0,
       camX, camY, camZ,
-      carX + fx * 7f, carY + 1.4f, carZ + fz * 7f,
+      entX + fx * lookAhead, entY + lookUp, entZ + fz * lookAhead,
       0f, 1f, 0f,
     )
 
@@ -665,7 +783,15 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
 
     taxiModel?.let { taxi ->
       if (taxi.hasWheels) taxi.updateWheelSpin(wheelAngle)
-      drawGlb(taxi, carX, carY, carZ, Math.toDegrees(carYaw.toDouble()).toFloat(), 1f, carPitchDeg)
+      val parkY = if (onFoot) maxOf(RoadNetwork.surfaceHeightAt(carX, carZ), -0.6f) else carY
+      val parkPitch = if (onFoot) 0f else carPitchDeg
+      drawGlb(taxi, carX, parkY, carZ, Math.toDegrees(carYaw.toDouble()).toFloat(), 1f, parkPitch)
+    }
+    if (onFoot) {
+      playerModel?.let { pm ->
+        val bob = if (abs(footSpeedNow) > 0.1f) abs(sin(walkPhase)) * 0.07f else 0f
+        drawGlb(pm, footX, footY + bob, footZ, Math.toDegrees(footYaw.toDouble()).toFloat(), 1f)
+      }
     }
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
   }
