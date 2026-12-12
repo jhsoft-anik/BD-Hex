@@ -186,7 +186,7 @@ class TrafficSystem(models: Map<String, GlbModel>) {
       val sB = (a.s - a.dirSign * 2.4f).coerceIn(0f, curLen)
       val yF = RoadNetwork.edgeSampleAt(a.edgeIdx, sF).y
       val yB = RoadNetwork.edgeSampleAt(a.edgeIdx, sB).y
-      a.pitchDeg = -Math.toDegrees(atan2((yF - yB).toDouble(), 4.8f).toDouble()).toFloat()
+      a.pitchDeg = -Math.toDegrees(atan2(yF - yB, 4.8f).toDouble()).toFloat()
       a.wheelAngle += a.speed * dt / a.wheelRadius
     }
 
