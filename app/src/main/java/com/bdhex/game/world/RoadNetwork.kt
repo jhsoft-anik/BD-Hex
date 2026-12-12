@@ -29,6 +29,7 @@ object RoadNetwork {
   private class EdgeRoad(
     val a: Pt, val b: Pt, val px: Float, val pz: Float,
     val xs: FloatArray, val zs: FloatArray, val ys: FloatArray, val bridge: BooleanArray,
+    val ui: Int, val vi: Int, val len: Float,
   )
 
   private data class Seg(
@@ -38,6 +39,7 @@ object RoadNetwork {
 
   private val edges: List<EdgeRoad>
   private val segs: List<Seg>
+  private val nodeEdges: Map<Int, List<Int>>
 
   init {
     val pairs = connectDistricts()
@@ -51,6 +53,12 @@ object RoadNetwork {
       }
     }
     segs = sg
+    val adj = mutableMapOf<Int, MutableList<Int>>()
+    built.forEachIndexed { idx, e ->
+      adj.getOrPut(e.ui) { mutableListOf() }.add(idx)
+      adj.getOrPut(e.vi) { mutableListOf() }.add(idx)
+    }
+    nodeEdges = adj
   }
 
   val mesh: TerrainMesh by lazy { buildMeshInternal() }
@@ -78,6 +86,41 @@ object RoadNetwork {
       }
     }
     return if (bestY.isNaN()) TerrainBuilder.heightAt(x, z) else bestY
+  }
+
+  fun edgeCount(): Int = edges.size
+
+  fun edgeLength(index: Int): Float = edges[index].len
+
+  /** Interpolated point on an edge centreline. [px]/[pz] is the right-of-a-to-b unit perpendicular. */
+  data class EdgeSample(val x: Float, val y: Float, val z: Float, val px: Float, val pz: Float, val yawAB: Float)
+
+  fun edgeSampleAt(index: Int, sMeters: Float): EdgeSample {
+    val e = edges[index]
+    val spacing = e.len / max(1, e.xs.size - 1)
+    val s = sMeters.coerceIn(0f, e.len)
+    val fi = (s / spacing).coerceIn(0f, max(0, e.xs.size - 2).toFloat())
+    val i = fi.toInt()
+    val t = (fi - i).coerceIn(0f, 1f)
+    fun lerp(a: FloatArray): Float = a[i] + (a[i + 1] - a[i]) * t
+    val yawAB = kotlin.math.atan2((e.b.x - e.a.x).toDouble(), (e.b.z - e.a.z).toDouble()).toFloat()
+    return EdgeSample(lerp(e.xs), lerp(e.ys), lerp(e.zs), e.px, e.pz, yawAB)
+  }
+
+  /**
+   * Next edge at the arrival node (random, excluding the current edge),
+   * or null at a dead end. Returns (edgeIdx, dirSign): +1 enters from
+   * the edge's a-end, -1 from its b-end.
+   */
+  fun nextEdge(current: Int, atB: Boolean, rnd: kotlin.random.Random): Pair<Int, Int>? {
+    val e = edges[current]
+    val node = if (atB) e.vi else e.ui
+    val cands = nodeEdges[node].orEmpty().filter { it != current }
+    if (cands.isEmpty()) return null
+    val pick = cands[rnd.nextInt(cands.size)]
+    val ne = edges[pick]
+    val dirSign = if (ne.ui == node) 1 else -1
+    return pick to dirSign
   }
 
   private fun districtPt(i: Int): Pt {
@@ -188,7 +231,7 @@ object RoadNetwork {
       sm[k] = (ys[k - 1] + 2f * ys[k] + ys[k + 1]) / 4f
     }
     sm.copyInto(ys)
-    return EdgeRoad(a, b, px, pz, xs, zs, ys, bridge)
+    return EdgeRoad(a, b, px, pz, xs, zs, ys, bridge, ui, vi, len)
   }
 
   private fun segmentVisible(e: EdgeRoad, i: Int): Boolean {

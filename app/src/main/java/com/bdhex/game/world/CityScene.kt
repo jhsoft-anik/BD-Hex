@@ -27,6 +27,7 @@ data class AssetSpec(
   val nativeD: Float,
   val refHeight: Float = 0f,
   val refLength: Float = 0f,
+  val yawCorrectionDeg: Float = 0f,
 ) {
   val byHeight: Boolean get() = refHeight > 0f
 }
@@ -84,6 +85,9 @@ object CityScene {
     AssetSpec("vehicles/car_taxi.glb", 0.42f, 0.4f, 0.94f, refLength = 4.4f),
     AssetSpec("vehicles/car_sedan.glb", 0.42f, 0.4f, 0.94f, refLength = 4.4f),
     AssetSpec("vehicles/car_police.glb", 0.42f, 0.4f, 0.94f, refLength = 4.4f),
+    AssetSpec("vehicles/rickshaw.glb", 1.28f, 1.82f, 2.5f, refLength = 2.5f),
+    AssetSpec("vehicles/cng.glb", 1.52f, 1.99f, 3.09f, refLength = 2.7f),
+    AssetSpec("vehicles/ship.glb", 2.6f, 3.35f, 9.1f, refLength = 32f),
   ).associateBy { it.path }
 
   fun footprint(spec: AssetSpec, targetH: Float, yawDeg: Float): Pair<Float, Float> {
@@ -236,6 +240,65 @@ object CityScene {
         }
         ox += 20f
       }
+    }
+
+    // P2: scattered village clusters + countryside trees between towns.
+    var villageTries = 0
+    var villagesPlaced = 0
+    while (villagesPlaced < 85 && villageTries < 900) {
+      villageTries++
+      val vx = -1600f + rnd.nextFloat() * 3200f
+      val vz = -1950f + rnd.nextFloat() * 3900f
+      val vh = TerrainBuilder.heightAt(vx, vz)
+      if (vh < 1.2f) continue
+      if (TerrainBuilder.riverDistanceAt(vx, vz) < 20f) continue
+      if (RoadNetwork.surfaceHeightAt(vx, vz) - vh > 0.1f) continue
+      if (kotlin.math.hypot(vx.toDouble(), vz.toDouble()) < 340.0) continue
+      var nearTown = false
+      for (d in GeoMap.districts) {
+        val tx = GeoMap.lonToWorldX(d.lon)
+        val tz = GeoMap.latToWorldZ(d.lat)
+        if (kotlin.math.hypot((vx - tx).toDouble(), (vz - tz).toDouble()) < 140.0) { nearTown = true; break }
+      }
+      if (nearTown) continue
+      villagesPlaced++
+      val houses = 3 + rnd.nextInt(4)
+      for (h in 0 until houses) {
+        val hx = vx + (rnd.nextFloat() - 0.5f) * 34f
+        val hz = vz + (rnd.nextFloat() - 0.5f) * 34f
+        val hh = TerrainBuilder.heightAt(hx, hz)
+        if (hh < 1.0f) continue
+        val path = (smallSpecs + kaykitSpecs).random(rnd)
+        val spec = specs[path] ?: continue
+        val yawDeg = (rnd.nextInt(4) * 90).toFloat()
+        val targetH = spec.refHeight * (0.7f + rnd.nextFloat() * 0.5f)
+        val (fw, fd) = footprint(spec, targetH, yawDeg)
+        placed.add(Placed(path, hx, hh, hz, yawDeg, targetH / spec.refHeight))
+        cols.add(CellCollider(hx - fw / 2, hx + fw / 2, hz - fd / 2, hz + fd / 2))
+      }
+      repeat(2) {
+        val tx2 = vx + (rnd.nextFloat() - 0.5f) * 40f
+        val tz2 = vz + (rnd.nextFloat() - 0.5f) * 40f
+        val th = TerrainBuilder.heightAt(tx2, tz2)
+        if (th > 1.0f) {
+          placed.add(Placed(treeSpecs.random(rnd), tx2, th, tz2, rnd.nextFloat() * 360f, 0.85f + rnd.nextFloat() * 0.4f))
+          cols.add(CellCollider(tx2 - 0.4f, tx2 + 0.4f, tz2 - 0.4f, tz2 + 0.4f))
+        }
+      }
+    }
+    var treeTries = 0
+    var treesPlaced = 0
+    while (treesPlaced < 320 && treeTries < 2400) {
+      treeTries++
+      val tx3 = -1650f + rnd.nextFloat() * 3300f
+      val tz3 = -2000f + rnd.nextFloat() * 4000f
+      val th3 = TerrainBuilder.heightAt(tx3, tz3)
+      if (th3 < 1.2f) continue
+      if (TerrainBuilder.riverDistanceAt(tx3, tz3) < 14f) continue
+      if (RoadNetwork.surfaceHeightAt(tx3, tz3) - th3 > 0.1f) continue
+      treesPlaced++
+      placed.add(Placed(treeSpecs.random(rnd), tx3, th3, tz3, rnd.nextFloat() * 360f, 0.8f + rnd.nextFloat() * 0.7f))
+      cols.add(CellCollider(tx3 - 0.4f, tx3 + 0.4f, tz3 - 0.4f, tz3 + 0.4f))
     }
 
     placements = placed

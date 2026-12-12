@@ -51,6 +51,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private lateinit var texturedShader: TexturedShaderProgram
   private var models: Map<String, GlbModel> = emptyMap()
   private var taxiModel: GlbModel? = null
+  private var trafficSystem: TrafficSystem? = null
 
   private val proj = FloatArray(16)
   private val view = FloatArray(16)
@@ -93,14 +94,15 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     val loaded = mutableMapOf<String, GlbModel>()
     for ((path, spec) in CityScene.specs) {
       val model = if (spec.byHeight) {
-        GlbModel.loadFromAsset(appContext, path, targetHeight = spec.refHeight)
+        GlbModel.loadFromAsset(appContext, path, targetHeight = spec.refHeight, yawCorrectionDeg = spec.yawCorrectionDeg)
       } else {
-        GlbModel.loadFromAsset(appContext, path, targetLength = spec.refLength)
+        GlbModel.loadFromAsset(appContext, path, targetLength = spec.refLength, yawCorrectionDeg = spec.yawCorrectionDeg)
       }
       if (model != null) loaded[path] = model
     }
     models = loaded
     taxiModel = loaded["vehicles/car_taxi.glb"]
+    trafficSystem = TrafficSystem(loaded)
   }
 
   private fun compileShader(type: Int, code: String): Int {
@@ -248,6 +250,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     val dt = if (lastNs == 0L) 0.016f else ((now - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
     lastNs = now
     updateCar(dt)
+    trafficSystem?.update(dt)
     render()
   }
 
@@ -394,6 +397,11 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     GLES20.glUniform1f(texturedShader.uFogDensityLoc, 0.0006f)
     GLES20.glUniform1f(texturedShader.uEmissiveLoc, 0.03f)
 
+    // Parked cars keep a static wheel pose; traffic/player set their own angle per draw.
+    for (carPath in listOf("vehicles/car_taxi.glb", "vehicles/car_sedan.glb", "vehicles/car_police.glb")) {
+      models[carPath]?.let { m -> if (m.hasWheels) m.updateWheelSpin(0f) }
+    }
+
     val cullRange = 220f
     for (p in CityScene.placements) {
       val dx = p.x - carX
@@ -403,7 +411,13 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       drawGlb(model, p.x, p.y, p.z, p.yawDeg, p.scale)
     }
 
+    trafficSystem?.draw { model, x, y, z, yawDeg, pitchDeg, wheel ->
+      if (model.hasWheels) model.updateWheelSpin(wheel)
+      drawGlb(model, x, y, z, yawDeg, 1f, pitchDeg)
+    }
+
     taxiModel?.let { taxi ->
+      if (taxi.hasWheels) taxi.updateWheelSpin(wheelAngle)
       drawGlb(taxi, carX, carY, carZ, Math.toDegrees(carYaw.toDouble()).toFloat(), 1f, carPitchDeg)
     }
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
