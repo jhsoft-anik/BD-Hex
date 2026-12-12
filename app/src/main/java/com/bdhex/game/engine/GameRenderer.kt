@@ -78,6 +78,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private var bulbVertexCount = 0
   private var bulbData: FloatArray = FloatArray(0)
   private var lastBulbKey: Int = -1
+  private var skyVbo = 0
+  private var skyVertexCount = 0
   private var markerVbo = 0
   private var markerVertexCount = 0
 
@@ -134,6 +136,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     buildRoads()
     buildTrafficLights()
     buildMissionMarker()
+    buildSky()
     lastNs = System.nanoTime()
   }
 
@@ -294,6 +297,64 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     pendingTeleportX = x
     pendingTeleportZ = z
     hasPendingTeleport = true
+  }
+
+  private fun buildSky() {
+    // Gradient sky dome (colour shader, horizontal ring bands).
+    val rings = listOf(
+      Triple(-60f, 4600f, floatArrayOf(0.80f, 0.88f, 0.96f)),
+      Triple(140f, 4600f, floatArrayOf(0.72f, 0.84f, 0.95f)),
+      Triple(420f, 4500f, floatArrayOf(0.60f, 0.76f, 0.94f)),
+      Triple(900f, 4300f, floatArrayOf(0.46f, 0.67f, 0.92f)),
+      Triple(1600f, 3800f, floatArrayOf(0.35f, 0.60f, 0.90f)),
+      Triple(2500f, 2600f, floatArrayOf(0.28f, 0.55f, 0.88f)),
+    )
+    val segs = 28
+    val verts = mutableListOf<Float>()
+    fun vert(x: Float, y: Float, z: Float, c: FloatArray) {
+      verts.add(x); verts.add(y); verts.add(z); verts.add(c[0]); verts.add(c[1]); verts.add(c[2])
+    }
+    fun ringPoint(ring: Int, i: Int): Triple<Float, Float, Float> {
+      val (y, r, _) = rings[ring]
+      val a = (2.0 * Math.PI * i / segs).toFloat()
+      return Triple(cos(a) * r, y, sin(a) * r)
+    }
+    for (ring in 0 until rings.size - 1) {
+      val c0 = rings[ring].third
+      val c1 = rings[ring + 1].third
+      for (i in 0 until segs) {
+        val p00 = ringPoint(ring, i)
+        val p01 = ringPoint(ring, i + 1)
+        val p10 = ringPoint(ring + 1, i)
+        val p11 = ringPoint(ring + 1, i + 1)
+        vert(p00.first, p00.second, p00.third, c0)
+        vert(p01.first, p01.second, p01.third, c0)
+        vert(p11.first, p11.second, p11.third, c1)
+        vert(p00.first, p00.second, p00.third, c0)
+        vert(p11.first, p11.second, p11.third, c1)
+        vert(p10.first, p10.second, p10.third, c1)
+      }
+    }
+    val topC = rings.last().third
+    val topY = rings.last().first
+    for (i in 0 until segs) {
+      val p0 = ringPoint(rings.size - 1, i)
+      val p1 = ringPoint(rings.size - 1, i + 1)
+      vert(0f, topY + 500f, 0f, topC)
+      vert(p0.first, p0.second, p0.third, topC)
+      vert(p1.first, p1.second, p1.third, topC)
+    }
+    val data = verts.toFloatArray()
+    skyVertexCount = data.size / 6
+    val vbos = IntArray(1)
+    GLES20.glGenBuffers(1, vbos, 0)
+    skyVbo = vbos[0]
+    val buf: FloatBuffer = ByteBuffer.allocateDirect(data.size * 4)
+      .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    buf.put(data).position(0)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, skyVbo)
+    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, data.size * 4, buf, GLES20.GL_STATIC_DRAW)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
   }
 
   private fun buildTrafficLights() {
@@ -783,7 +844,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   }
 
   private fun render() {
-    GLES20.glClearColor(0.36f, 0.62f, 0.78f, 1f)
+    GLES20.glClearColor(0.72f, 0.83f, 0.95f, 1f)
     GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
     val fx = sin(curCamYaw)
@@ -805,6 +866,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     Matrix.setIdentityM(modelMat, 0)
     Matrix.multiplyMM(mvp, 0, proj, 0, view, 0)
     GLES20.glUniformMatrix4fv(cMvpLoc, 1, false, mvp, 0)
+    drawColorVbo(skyVbo, skyVertexCount)
     drawColorVbo(terrainVbo, terrainVertexCount)
     drawColorVbo(roadVbo, roadVertexCount)
     drawColorVbo(poleVbo, poleVertexCount)
@@ -823,7 +885,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     GLES20.glUniform3f(texturedShader.uLightDirLoc, 0.35f, 0.75f, 0.45f)
     GLES20.glUniform3f(texturedShader.uSunColorLoc, 1.08f, 1.02f, 0.88f)
     GLES20.glUniform3f(texturedShader.uAmbientColorLoc, 0.42f, 0.46f, 0.48f)
-    GLES20.glUniform3f(texturedShader.uFogColorLoc, 0.36f, 0.62f, 0.78f)
+    GLES20.glUniform3f(texturedShader.uFogColorLoc, 0.68f, 0.80f, 0.93f)
     GLES20.glUniform1f(texturedShader.uFogDensityLoc, 0.0006f)
     GLES20.glUniform1f(texturedShader.uEmissiveLoc, 0.03f)
 
