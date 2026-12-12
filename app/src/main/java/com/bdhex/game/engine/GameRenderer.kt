@@ -791,7 +791,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     val entX = if (onFoot) footX else carX
     val entZ = if (onFoot) footZ else carZ
     val entY = if (onFoot) footY else carY
-    val lookAhead = if (onFoot) 2.5f else 7f
+    val lookAhead = if (onFoot) 0f else 7f
     val lookUp = if (onFoot) 1.2f else 1.4f
     Matrix.setLookAtM(
       view, 0,

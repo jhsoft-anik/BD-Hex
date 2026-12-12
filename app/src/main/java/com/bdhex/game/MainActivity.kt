@@ -261,54 +261,79 @@ class MainActivity : ComponentActivity() {
             }
           }
 
-          Surface(
-            shape = CircleShape,
-            color = Color(0xCC0B1D26),
-            modifier = Modifier
-              .align(Alignment.BottomEnd)
-              .padding(end = 20.dp, bottom = 196.dp)
-              .clickable { gameRenderer.resetCamera() },
-          ) {
-            Text(
-              text = "🎥",
-              style = MaterialTheme.typography.titleMedium,
-              modifier = Modifier.padding(12.dp),
-            )
-          }
-
-          Row(
-            modifier = Modifier
-              .align(Alignment.BottomCenter)
-              .padding(bottom = 104.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Surface(
-              shape = CircleShape,
-              color = if (sprintUi) Color(0xFF2E7D32) else Color(0xCC0B1D26),
-              modifier = Modifier.clickable { gameRenderer.toggleSprint() },
-            ) {
-              Text("🏃", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(13.dp))
-            }
+          if (!menuVisible) {
             Surface(
               shape = CircleShape,
               color = Color(0xCC0B1D26),
-              modifier = Modifier.clickable { gameRenderer.toggleVehicleMode() },
+              modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 64.dp, end = 16.dp)
+                .size(46.dp)
+                .clickable { gameRenderer.resetCamera() },
             ) {
-              Text(
-                text = if (onFootUi) "🚕" else "🚶",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(14.dp),
-              )
+              Box(contentAlignment = Alignment.Center) {
+                Text("🎥", style = MaterialTheme.typography.titleMedium)
+              }
             }
-            Surface(
-              shape = CircleShape,
-              color = Color(0xCC0B1D26),
-              modifier = Modifier.clickable { gameRenderer.queueJump() },
+
+            Column(
+              modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 14.dp, bottom = 182.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              Text("🦘", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(13.dp))
+              Surface(
+                shape = CircleShape,
+                color = Color(0xCC0B1D26),
+                modifier = Modifier
+                  .size(56.dp)
+                  .clickable { gameRenderer.toggleVehicleMode() },
+              ) {
+                Column(
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.Center,
+                ) {
+                  Text(if (onFootUi) "🚕" else "🚶", style = MaterialTheme.typography.titleMedium)
+                  Text(if (onFootUi) "ওঠো" else "নামো", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
+              }
+              if (onFootUi) {
+                Surface(
+                  shape = CircleShape,
+                  color = if (sprintUi) Color(0xFF2E7D32) else Color(0xCC0B1D26),
+                  modifier = Modifier
+                    .size(56.dp)
+                    .clickable { gameRenderer.toggleSprint() },
+                ) {
+                  Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                  ) {
+                    Text("🏃", style = MaterialTheme.typography.titleMedium)
+                    Text("দৌড়", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                  }
+                }
+                Surface(
+                  shape = CircleShape,
+                  color = Color(0xCC0B1D26),
+                  modifier = Modifier
+                    .size(56.dp)
+                    .clickable { gameRenderer.queueJump() },
+                ) {
+                  Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                  ) {
+                    Text("⬆", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                    Text("লাফ", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                  }
+                }
+              }
             }
           }
 
+          if (!menuVisible) {
           Row(
             modifier = Modifier
               .align(Alignment.BottomCenter)
@@ -329,12 +354,13 @@ class MainActivity : ComponentActivity() {
               TouchButton("▼", onPress = { gameRenderer.inputThrottle = -1f }, onRelease = { gameRenderer.inputThrottle = 0f })
             }
           }
+          }
 
           if (menuVisible) {
             Box(
               modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xB30B1D26)),
+                .background(Color(0xF20B1D26)),
               contentAlignment = Alignment.Center,
             ) {
               Column(horizontalAlignment = Alignment.CenterHorizontally) {
