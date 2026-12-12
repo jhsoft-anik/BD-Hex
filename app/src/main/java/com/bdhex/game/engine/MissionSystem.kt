@@ -29,6 +29,7 @@ class MissionSystem(appContext: Context) {
   private var deliverX: Float = 0f
   private var deliverZ: Float = 0f
   private var reward: Int = 0
+  private var rescue: Boolean = false
 
   fun update(carX: Float, carZ: Float) {
     if (!hasTarget) {
@@ -51,7 +52,8 @@ class MissionSystem(appContext: Context) {
     }
     val dRounded = dist.toInt()
     text = if (stagePickup) {
-      "📦 Pickup → ${fromDistrict?.name ?: "?"} · ${dRounded}m"
+      if (rescue) "🆘 Rescue → ${fromDistrict?.name ?: "?"} · ${dRounded}m"
+      else "📦 Pickup → ${fromDistrict?.name ?: "?"} · ${dRounded}m"
     } else {
       "🚚 Deliver → ${toDistrict?.name ?: "?"} · ${dRounded}m · ৳$reward"
     }
@@ -61,14 +63,30 @@ class MissionSystem(appContext: Context) {
 
   fun markerZ(): Float = if (stagePickup) pickupZ else deliverZ
 
+  /** A random point on a river centreline (flood-rescue pickup). */
+  private fun riverPoint(): Pair<Float, Float> {
+    val all = GeoMap.rivers.flatMap { it.points }
+    val (lat, lon) = all[rnd.nextInt(all.size)]
+    return GeoMap.lonToWorldX(lon) + 8f to GeoMap.latToWorldZ(lat) + 8f
+  }
+
   private fun districtPoint(d: District): Pair<Float, Float> =
     GeoMap.lonToWorldX(d.lon) + 10f to GeoMap.latToWorldZ(d.lat) + 16f
 
   private fun beginPickup(from: District) {
-    fromDistrict = from
-    val fp = districtPoint(from)
-    pickupX = fp.first
-    pickupZ = fp.second
+    rescue = missionsDone % 3 == 2
+    if (rescue) {
+      val rp = riverPoint()
+      fromDistrict = GeoMap.nearestDistrict(rp.first, rp.second)
+      pickupX = rp.first
+      pickupZ = rp.second
+    } else {
+      fromDistrict = from
+      val fp0 = districtPoint(from)
+      pickupX = fp0.first
+      pickupZ = fp0.second
+    }
+    val fp = pickupX to pickupZ
 
     var dest: District = from
     var tries = 0
@@ -94,9 +112,9 @@ class MissionSystem(appContext: Context) {
     deliverX = dp.first
     deliverZ = dp.second
     val rideDist = hypot((dp.first - fp.first).toDouble(), (dp.second - fp.second).toDouble()).toFloat()
-    reward = maxOf(150, (80f + rideDist * 1.2f).toInt())
+    reward = if (rescue) maxOf(250, (80f + rideDist * 1.8f).toInt()) else maxOf(150, (80f + rideDist * 1.2f).toInt())
     stagePickup = true
     hasTarget = true
-    text = "📦 Pickup → ${from.name}"
+    text = if (rescue) "🆘 Rescue → ${from.name}" else "📦 Pickup → ${from.name}"
   }
 }

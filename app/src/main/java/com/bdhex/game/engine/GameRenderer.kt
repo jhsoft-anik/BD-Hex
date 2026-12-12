@@ -82,6 +82,18 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private var skyVertexCount = 0
   private var markerVbo = 0
   private var markerVertexCount = 0
+  private var soundPool: android.media.SoundPool? = null
+  private var engineStreamId: Int = 0
+  private var hornId: Int = 0
+  private var cashId: Int = 0
+  private var pickupId: Int = 0
+  private var crashId: Int = 0
+  private var splashId: Int = 0
+  private var engineId: Int = 0
+  private var crashCooldown: Float = 0f
+  private var wasSwimming: Boolean = false
+  private var prevMoneyMirror: Int = -1
+  private var prevMissionStageText: String = ""
 
   private lateinit var texturedShader: TexturedShaderProgram
   private var models: Map<String, GlbModel> = emptyMap()
@@ -137,6 +149,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     buildTrafficLights()
     buildMissionMarker()
     buildSky()
+    initSounds()
     lastNs = System.nanoTime()
   }
 
@@ -357,6 +370,45 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
   }
 
+  private fun initSounds() {
+    val attrs = android.media.AudioAttributes.Builder()
+      .setUsage(android.media.AudioAttributes.USAGE_GAME)
+      .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+      .build()
+    val pool = android.media.SoundPool.Builder()
+      .setMaxStreams(6)
+      .setAudioAttributes(attrs)
+      .build()
+    soundPool = pool
+    fun load(name: String): Int {
+      return try {
+        val afd = appContext.assets.openFd("sounds/$name.wav")
+        val id = pool.load(afd.fileDescriptor, afd.startOffset, afd.length, 1)
+        afd.close()
+        id
+      } catch (e: Exception) {
+        0
+      }
+    }
+    hornId = load("horn")
+    cashId = load("cash")
+    pickupId = load("pickup")
+    crashId = load("crash")
+    splashId = load("splash")
+    engineId = load("engine")
+    if (engineId > 0) {
+      engineStreamId = pool.play(engineId, 0.12f, 0.12f, 1, -1, 1f)
+    }
+  }
+
+  private fun playSound(id: Int, volume: Float = 0.6f) {
+    if (id > 0) soundPool?.play(id, volume, volume, 1, 0, 1f)
+  }
+
+  fun playHorn() {
+    playSound(hornId, 0.8f)
+  }
+
   private fun buildTrafficLights() {
     val verts = mutableListOf<Float>()
     fun vert(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float) {
@@ -534,6 +586,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     val now = System.nanoTime()
     val dt = if (lastNs == 0L) 0.016f else ((now - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
     lastNs = now
+    if (crashCooldown > 0f) crashCooldown -= dt
     updateCar(dt)
     trafficSystem?.update(dt)
     pedestrianSystem?.update(dt)
@@ -544,6 +597,12 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       hasMissionTarget = it.hasTarget
       missionText = it.text
       money = it.money
+      if (prevMoneyMirror >= 0 && it.money > prevMoneyMirror) playSound(cashId, 0.7f)
+      if ((prevMissionStageText.startsWith("📦") || prevMissionStageText.startsWith("🆘")) && it.text.startsWith("🚚")) {
+        playSound(pickupId, 0.7f)
+      }
+      prevMoneyMirror = it.money
+      prevMissionStageText = it.text
     }
     checkTrafficCollisions()
     render()
@@ -650,6 +709,11 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     wheelAngle += carSpeed * dt / 0.34f
     taxiModel?.let { if (it.hasWheels) it.updateWheelSpin(wheelAngle) }
     speedKmh = (abs(carSpeed) * 3.6f).toInt()
+    if (engineStreamId > 0) {
+      val rate = (0.7f + abs(carSpeed) / 21f * 0.9f).coerceIn(0.6f, 1.8f)
+      soundPool?.setRate(engineStreamId, rate)
+      soundPool?.setVolume(engineStreamId, 0.12f, 0.12f)
+    }
     playerX = carX
     playerZ = carZ
 
@@ -723,8 +787,11 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     } else {
       maxOf(groundNow, -0.6f)
     }
+    if (swimming && !wasSwimming) playSound(splashId, 0.7f)
+    wasSwimming = swimming
     walkPhase += abs(speed) * dt * 4.4f
     speedKmh = (abs(speed) * 3.6f).toInt()
+    if (engineStreamId > 0) soundPool?.setVolume(engineStreamId, 0f, 0f)
     playerX = footX
     playerZ = footZ
     districtTimer += dt
@@ -797,6 +864,10 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       carZ += hit.nz * hit.penetration
       carSpeed *= 0.35f
       shake = 0.55f
+    }
+    if (crashCooldown <= 0f) {
+      playSound(crashId, 0.7f)
+      crashCooldown = 0.45f
     }
   }
 

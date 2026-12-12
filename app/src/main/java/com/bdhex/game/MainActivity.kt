@@ -298,6 +298,23 @@ class MainActivity : ComponentActivity() {
                   Text(if (onFootUi) "ওঠো" else "নামো", color = Color.White, style = MaterialTheme.typography.labelSmall)
                 }
               }
+              if (!onFootUi) {
+                Surface(
+                  shape = CircleShape,
+                  color = Color(0xCC0B1D26),
+                  modifier = Modifier
+                    .size(56.dp)
+                    .clickable { gameRenderer.playHorn() },
+                ) {
+                  Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                  ) {
+                    Text("🔊", style = MaterialTheme.typography.titleMedium)
+                    Text("হর্ন", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                  }
+                }
+              }
               if (onFootUi) {
                 Surface(
                   shape = CircleShape,
