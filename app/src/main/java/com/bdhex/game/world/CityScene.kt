@@ -158,7 +158,7 @@ object CityScene {
         if (!nearVerticalRoad && !nearHorizontalRoad) {
           val distC = kotlin.math.hypot(gx.toDouble(), gz.toDouble()).toFloat()
           val roll = rnd.nextFloat()
-          if (roll < 0.72f) {
+          if (roll < 0.84f) {
             val path = when {
               distC < 75f && rnd.nextFloat() < 0.55f -> skySpecs.random(rnd)
               distC < 110f && rnd.nextFloat() < 0.5f -> largeSpecs.random(rnd)
@@ -173,7 +173,7 @@ object CityScene {
               placed.add(Placed(path, gx, 0f, gz, yawDeg, targetH / spec.refHeight))
               cols.add(CellCollider(gx - fw / 2, gx + fw / 2, gz - fd / 2, gz + fd / 2))
             }
-          } else if (roll < 0.88f) {
+          } else if (roll < 0.95f) {
             val treePath = treeSpecs.random(rnd)
             val jitter = 0.85f + rnd.nextFloat() * 0.4f
             placed.add(Placed(treePath, gx, 0f, gz, rnd.nextFloat() * 360f, jitter))

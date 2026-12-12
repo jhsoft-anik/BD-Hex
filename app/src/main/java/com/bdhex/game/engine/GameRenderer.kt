@@ -170,9 +170,9 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     for (i in 0 until segs) {
       val a0 = (2.0 * Math.PI * i / segs).toFloat()
       val a1 = (2.0 * Math.PI * (i + 1) / segs).toFloat()
-      disc.addAll(floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f).toList())
-      disc.addAll(floatArrayOf(cos(a0), 0f, sin(a0), 0f, 0f, 0f).toList())
-      disc.addAll(floatArrayOf(cos(a1), 0f, sin(a1), 0f, 0f, 0f).toList())
+      disc.addAll(floatArrayOf(0f, 0f, 0f, 0.17f, 0.16f, 0.14f).toList())
+      disc.addAll(floatArrayOf(cos(a0), 0f, sin(a0), 0.17f, 0.16f, 0.14f).toList())
+      disc.addAll(floatArrayOf(cos(a1), 0f, sin(a1), 0.17f, 0.16f, 0.14f).toList())
     }
     val discData = disc.toFloatArray()
     blobVertexCount = discData.size / 6
@@ -301,7 +301,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     drawColorVbo(groundVbo, groundVertexCount)
 
     // Blob shadow under the taxi
-    drawBlob(carX, 0.06f, carZ, 2.6f)
+    drawBlob(carX, 0.06f, carZ, 1.7f)
 
     // GLB city + taxi (textured shader)
     GLES20.glUseProgram(texturedShader.programId)
