@@ -15,6 +15,9 @@ data class Placed(
 
 data class CellCollider(val minX: Float, val maxX: Float, val minZ: Float, val maxZ: Float)
 
+/** A traffic-signal pole at a city intersection corner, facing the crossing centre. */
+data class TrafficPole(val x: Float, val z: Float, val yawDeg: Float, val northSouth: Boolean)
+
 /**
  * Catalog entry for one city asset. [nativeW]/[nativeH]/[nativeD] are the
  * measured raw GLB bounds; [refHeight]/[refLength] is the in-game size
@@ -43,6 +46,7 @@ object CityScene {
   const val TILE = 8f
   const val PITCH = 16f
   const val HALF = 192f
+  val avenueLines: List<Float> = listOf(-192f, -128f, -64f, 0f, 64f, 128f, 192f)
 
   val specs: Map<String, AssetSpec> = listOf(
     // Kenney road tiles (native 1x0.21x1 -> 8m tiles)
@@ -62,25 +66,25 @@ object CityScene {
     AssetSpec("buildings/citykit_sky_d.glb", 1.24f, 5.50f, 1.37f, refHeight = 50f),
     AssetSpec("buildings/citykit_large_a.glb", 2.04f, 1.68f, 1.24f, refHeight = 16f),
     AssetSpec("buildings/citykit_large_g.glb", 2.32f, 2.48f, 1.82f, refHeight = 20f),
-    AssetSpec("buildings/citykit_low_a.glb", 0.50f, 1.77f, 0.50f, refHeight = 14f),
-    AssetSpec("buildings/citykit_low_c.glb", 0.50f, 2.22f, 0.50f, refHeight = 17f),
-    AssetSpec("buildings/citykit_small_a.glb", 0.84f, 1.28f, 0.94f, refHeight = 9f),
-    AssetSpec("buildings/citykit_small_e.glb", 1.64f, 0.88f, 0.97f, refHeight = 7.5f),
+    AssetSpec("buildings/citykit_low_a.glb", 0.50f, 1.77f, 0.50f, refHeight = 16f),
+    AssetSpec("buildings/citykit_low_c.glb", 0.50f, 2.22f, 0.50f, refHeight = 19f),
+    AssetSpec("buildings/citykit_small_a.glb", 0.84f, 1.28f, 0.94f, refHeight = 13f),
+    AssetSpec("buildings/citykit_small_e.glb", 1.64f, 0.88f, 0.97f, refHeight = 9f),
     // KayKit buildings (converted; native = OBJ dims x4.7 family factor)
-    AssetSpec("buildings/kaykit_building_a.glb", 2.0f, 1.65f, 2.0f, refHeight = 7.8f),
-    AssetSpec("buildings/kaykit_building_b.glb", 2.0f, 1.65f, 2.0f, refHeight = 7.8f),
-    AssetSpec("buildings/kaykit_building_c.glb", 2.0f, 2.98f, 2.0f, refHeight = 14f),
-    AssetSpec("buildings/kaykit_building_d.glb", 2.0f, 2.97f, 2.02f, refHeight = 14f),
-    AssetSpec("buildings/kaykit_building_e.glb", 2.01f, 2.35f, 2.0f, refHeight = 11f),
-    AssetSpec("buildings/kaykit_building_f.glb", 2.01f, 2.35f, 2.0f, refHeight = 11f),
-    AssetSpec("buildings/kaykit_building_g.glb", 2.01f, 2.98f, 2.0f, refHeight = 14f),
-    AssetSpec("buildings/kaykit_building_h.glb", 2.01f, 3.05f, 2.0f, refHeight = 14.3f),
+    AssetSpec("buildings/kaykit_building_a.glb", 2.0f, 1.65f, 2.0f, refHeight = 12f),
+    AssetSpec("buildings/kaykit_building_b.glb", 2.0f, 1.65f, 2.0f, refHeight = 12f),
+    AssetSpec("buildings/kaykit_building_c.glb", 2.0f, 2.98f, 2.0f, refHeight = 20f),
+    AssetSpec("buildings/kaykit_building_d.glb", 2.0f, 2.97f, 2.02f, refHeight = 20f),
+    AssetSpec("buildings/kaykit_building_e.glb", 2.01f, 2.35f, 2.0f, refHeight = 16f),
+    AssetSpec("buildings/kaykit_building_f.glb", 2.01f, 2.35f, 2.0f, refHeight = 16f),
+    AssetSpec("buildings/kaykit_building_g.glb", 2.01f, 2.98f, 2.0f, refHeight = 20f),
+    AssetSpec("buildings/kaykit_building_h.glb", 2.01f, 3.05f, 2.0f, refHeight = 20.5f),
     // CityPack buildings
-    AssetSpec("buildings/pack_big.glb", 4.71f, 5.68f, 4.39f, refHeight = 12.5f),
-    AssetSpec("buildings/pack_brown.glb", 2.28f, 4.08f, 2.20f, refHeight = 9f),
-    AssetSpec("buildings/pack_green.glb", 2.42f, 3.48f, 1.34f, refHeight = 8f),
-    AssetSpec("buildings/pack_red.glb", 2.42f, 3.48f, 1.34f, refHeight = 8f),
-    AssetSpec("buildings/pack_pizza.glb", 1.33f, 3.47f, 1.34f, refHeight = 7.5f),
+    AssetSpec("buildings/pack_big.glb", 4.71f, 5.68f, 4.39f, refHeight = 16f),
+    AssetSpec("buildings/pack_brown.glb", 2.28f, 4.08f, 2.20f, refHeight = 13f),
+    AssetSpec("buildings/pack_green.glb", 2.42f, 3.48f, 1.34f, refHeight = 12f),
+    AssetSpec("buildings/pack_red.glb", 2.42f, 3.48f, 1.34f, refHeight = 12f),
+    AssetSpec("buildings/pack_pizza.glb", 1.33f, 3.47f, 1.34f, refHeight = 11f),
     // Cars (KayKit, converted; wheels are separate named parts)
     AssetSpec("vehicles/car_taxi.glb", 0.42f, 0.4f, 0.94f, refLength = 4.4f),
     AssetSpec("vehicles/car_sedan.glb", 0.42f, 0.4f, 0.94f, refLength = 4.4f),
@@ -101,6 +105,7 @@ object CityScene {
 
   val placements: List<Placed>
   val colliders: List<CellCollider>
+  val trafficPoles: List<TrafficPole>
 
   /** Drivable taxi spawn: x, z, yawRad (facing +Z down the central avenue). */
   const val TAXI_START_X = 2.0f
@@ -110,14 +115,12 @@ object CityScene {
     val placed = mutableListOf<Placed>()
     val cols = mutableListOf<CellCollider>()
     val rnd = Random(42)
-    val avenues = listOf(-192f, -128f, -64f, 0f, 64f, 128f, 192f)
+    val avenues = avenueLines
     val avenueSet = avenues.toSet()
 
     fun roadTileAt(x: Float, z: Float, horizontal: Boolean, crossing: Boolean) {
-      val path = when {
-        crossing -> listOf("road/grass-road-crossing.glb", "road/pavement-road-crossing.glb").random(rnd)
-        else -> listOf("road/grass-road.glb", "road/pavement-road.glb").random(rnd)
-      }
+      // Uniform pavement avenues (previously grass/pavement mixed per tile).
+      val path = if (crossing) "road/pavement-road-crossing.glb" else "road/pavement-road.glb"
       val yaw = if (horizontal) 90f else 0f
       // Tile native height 0.21 * 8 = 1.68m; sink so the road surface sits at y~0.02.
       placed.add(Placed(path, x, -1.66f, z, yaw, 1f))
@@ -200,6 +203,27 @@ object CityScene {
       placed.add(Placed(path, xz.first, 0f, xz.second, yaw, 1f))
       cols.add(CellCollider(xz.first - 1.0f, xz.first + 1.0f, xz.second - 2.3f, xz.second + 2.3f))
     }
+
+    // Traffic signal poles at avenue intersections (visual, cycling in renderer).
+    val poleList = mutableListOf<TrafficPole>()
+    for (ax in avenues) {
+      for (az in avenues) {
+        val corners = listOf(
+          Triple(5.2f, -5.2f, true),
+          Triple(-5.2f, 5.2f, true),
+          Triple(-5.2f, -5.2f, false),
+          Triple(5.2f, 5.2f, false),
+        )
+        for ((sx, sz, ns) in corners) {
+          val px3 = ax + sx
+          val pz3 = az + sz
+          val yawDeg = Math.toDegrees(kotlin.math.atan2((-sx).toDouble(), (-sz).toDouble())).toFloat()
+          poleList.add(TrafficPole(px3, pz3, yawDeg, ns))
+          cols.add(CellCollider(px3 - 0.3f, px3 + 0.3f, pz3 - 0.3f, pz3 + 0.3f))
+        }
+      }
+    }
+    trafficPoles = poleList
 
     // P2: district towns at real geo positions (GeoMap). Dhaka is the P1 city.
     for (district in GeoMap.districts) {

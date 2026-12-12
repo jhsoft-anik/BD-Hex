@@ -31,6 +31,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   @Volatile var inputThrottle: Float = 0f
   @Volatile var speedKmh: Int = 0
   @Volatile var districtName: String = "Dhaka"
+  @Volatile var playerX: Float = 0f
+  @Volatile var playerZ: Float = 0f
   @Volatile private var pendingTeleportX: Float = 0f
   @Volatile private var pendingTeleportZ: Float = 0f
   @Volatile private var hasPendingTeleport: Boolean = false
@@ -48,6 +50,12 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private var terrainVertexCount = 0
   private var roadVbo = 0
   private var roadVertexCount = 0
+  private var poleVbo = 0
+  private var poleVertexCount = 0
+  private var bulbVbo = 0
+  private var bulbVertexCount = 0
+  private var bulbData: FloatArray = FloatArray(0)
+  private var lastBulbKey: Int = -1
 
   private lateinit var texturedShader: TexturedShaderProgram
   private var models: Map<String, GlbModel> = emptyMap()
@@ -95,6 +103,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     buildGroundAndBlob()
     buildTerrain()
     buildRoads()
+    buildTrafficLights()
     lastNs = System.nanoTime()
   }
 
@@ -247,6 +256,134 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     hasPendingTeleport = true
   }
 
+  private fun buildTrafficLights() {
+    val verts = mutableListOf<Float>()
+    fun vert(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float) {
+      verts.add(x); verts.add(y); verts.add(z); verts.add(r); verts.add(g); verts.add(b)
+    }
+    fun quad(
+      ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float,
+      cx: Float, cy: Float, cz: Float, dx: Float, dy: Float, dz: Float,
+      r: Float, g: Float, b: Float,
+    ) {
+      vert(ax, ay, az, r, g, b); vert(bx, by, bz, r, g, b); vert(cx, cy, cz, r, g, b)
+      vert(ax, ay, az, r, g, b); vert(cx, cy, cz, r, g, b); vert(dx, dy, dz, r, g, b)
+    }
+    fun obox(cx: Float, yBase: Float, cz: Float, yawDeg: Float, sx: Float, sy: Float, sz: Float, r: Float, g: Float, b: Float) {
+      val a = Math.toRadians(yawDeg.toDouble()).toFloat()
+      val ca = cos(a)
+      val sa = sin(a)
+      fun corner(lx: Float, ly: Float, lz: Float): FloatArray =
+        floatArrayOf(cx + lx * ca + lz * sa, yBase + ly, cz - lx * sa + lz * ca)
+      val hx = sx / 2
+      val hz = sz / 2
+      val cs = listOf(
+        corner(-hx, 0f, -hz), corner(hx, 0f, -hz), corner(hx, 0f, hz), corner(-hx, 0f, hz),
+        corner(-hx, sy, -hz), corner(hx, sy, -hz), corner(hx, sy, hz), corner(-hx, sy, hz),
+      )
+      fun face(i1: Int, i2: Int, i3: Int, i4: Int, shade: Float) {
+        val p1 = cs[i1]; val p2 = cs[i2]; val p3 = cs[i3]; val p4 = cs[i4]
+        quad(
+          p1[0], p1[1], p1[2], p2[0], p2[1], p2[2],
+          p3[0], p3[1], p3[2], p4[0], p4[1], p4[2],
+          r * shade, g * shade, b * shade,
+        )
+      }
+      face(4, 5, 1, 0, 0.62f)
+      face(5, 6, 2, 1, 0.8f)
+      face(6, 7, 3, 2, 0.95f)
+      face(7, 4, 0, 3, 0.72f)
+      face(4, 7, 6, 5, 1.0f)
+    }
+    for (pole in CityScene.trafficPoles) {
+      obox(pole.x, 0f, pole.z, pole.yawDeg, 0.16f, 5.2f, 0.16f, 0.32f, 0.33f, 0.35f)
+      obox(pole.x, 3.9f, pole.z, pole.yawDeg, 0.38f, 1.05f, 0.26f, 0.07f, 0.07f, 0.08f)
+    }
+    val data = verts.toFloatArray()
+    poleVertexCount = data.size / 6
+    val vbos = IntArray(2)
+    GLES20.glGenBuffers(2, vbos, 0)
+    poleVbo = vbos[0]
+    val buf: FloatBuffer = ByteBuffer.allocateDirect(data.size * 4)
+      .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    buf.put(data).position(0)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, poleVbo)
+    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, data.size * 4, buf, GLES20.GL_STATIC_DRAW)
+    bulbVbo = vbos[1]
+    bulbData = FloatArray(CityScene.trafficPoles.size * 3 * 36)
+    bulbVertexCount = CityScene.trafficPoles.size * 3 * 6
+    val bbuf: FloatBuffer = ByteBuffer.allocateDirect(bulbData.size * 4)
+      .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    bbuf.put(bulbData).position(0)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, bulbVbo)
+    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, bulbData.size * 4, bbuf, GLES20.GL_DYNAMIC_DRAW)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+    lastBulbKey = -1
+  }
+
+  /** Refills the bulb colours when the signal phase changes (every 0.5s check). */
+  private fun updateTrafficLights() {
+    if (bulbVbo == 0 || bulbData.isEmpty()) return
+    val elapsed = System.nanoTime() / 1_000_000_000f
+    val key = (elapsed / 0.5f).toInt() % 28
+    if (key == lastBulbKey) return
+    lastBulbKey = key
+    val t = elapsed % 14f
+    fun stateAt(tt: Float): Int {
+      val u = ((tt % 14f) + 14f) % 14f
+      return when {
+        u < 5.9f -> 2
+        u < 7.0f -> 1
+        else -> 0
+      }
+    }
+    val nsState = stateAt(t)
+    val ewState = stateAt(t + 7f)
+    val litColors = listOf(
+      floatArrayOf(1f, 0.16f, 0.1f),
+      floatArrayOf(1f, 0.72f, 0.14f),
+      floatArrayOf(0.16f, 0.95f, 0.32f),
+    )
+    val darkColors = listOf(
+      floatArrayOf(0.28f, 0.07f, 0.06f),
+      floatArrayOf(0.28f, 0.2f, 0.05f),
+      floatArrayOf(0.06f, 0.24f, 0.09f),
+    )
+    var o = 0
+    for (pole in CityScene.trafficPoles) {
+      val lit = if (pole.northSouth) nsState else ewState
+      val yawR = Math.toRadians(pole.yawDeg.toDouble()).toFloat()
+      val fx = sin(yawR)
+      val fz = cos(yawR)
+      val rx = fz
+      val rz = -fx
+      val cxp = pole.x + fx * 0.17f
+      val czp = pole.z + fz * 0.17f
+      for (bi in 0..2) {
+        val cy = 4.755f - bi * 0.33f
+        val col = if (bi == lit) litColors[bi] else darkColors[bi]
+        val hw = 0.115f
+        val hh = 0.115f
+        val x1 = cxp - rx * hw
+        val z1 = czp - rz * hw
+        val x2 = cxp + rx * hw
+        val z2 = czp + rz * hw
+        fun v(x: Float, y: Float, z: Float) {
+          bulbData[o++] = x; bulbData[o++] = y; bulbData[o++] = z
+          bulbData[o++] = col[0]; bulbData[o++] = col[1]; bulbData[o++] = col[2]
+        }
+        v(x1, cy - hh, z1); v(x2, cy - hh, z2); v(x2, cy + hh, z2)
+        v(x1, cy - hh, z1); v(x2, cy + hh, z2); v(x1, cy + hh, z1)
+      }
+    }
+    val buf: FloatBuffer = ByteBuffer.allocateDirect(bulbData.size * 4)
+      .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    buf.put(bulbData).position(0)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, bulbVbo)
+    GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, 0, bulbData.size * 4, buf)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+  }
+
   override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
     GLES20.glViewport(0, 0, width, height)
     val aspect = width.toFloat() / maxOf(1, height).toFloat()
@@ -309,6 +446,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     wheelAngle += carSpeed * dt / 0.34f
     taxiModel?.let { if (it.hasWheels) it.updateWheelSpin(wheelAngle) }
     speedKmh = (abs(carSpeed) * 3.6f).toInt()
+    playerX = carX
+    playerZ = carZ
 
     // Follow terrain height + pitch (P2 geo map).
     val targetY = maxOf(RoadNetwork.surfaceHeightAt(carX, carZ), -0.6f)
@@ -357,7 +496,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
 
   /** Finger-drag camera orbit (called from the UI thread). */
   fun addCameraDrag(dxPx: Float, dyPx: Float) {
-    camYawOffTarget += dxPx * 0.0045f
+    camYawOffTarget -= dxPx * 0.0045f
     camHeightOffTarget = (camHeightOffTarget - dyPx * 0.035f).coerceIn(-2f, 9f)
   }
 
@@ -427,10 +566,13 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     GLES20.glUniformMatrix4fv(cMvpLoc, 1, false, mvp, 0)
     drawColorVbo(terrainVbo, terrainVertexCount)
     drawColorVbo(roadVbo, roadVertexCount)
+    drawColorVbo(poleVbo, poleVertexCount)
+    updateTrafficLights()
+    drawColorVbo(bulbVbo, bulbVertexCount)
     drawColorVbo(groundVbo, groundVertexCount)
 
     // Blob shadow under the taxi
-    drawBlob(carX, carY + 0.06f, carZ, 1.7f)
+    // Player blob shadow removed (read as a black disc, not a shadow).
 
     // GLB city + taxi (textured shader)
     GLES20.glUseProgram(texturedShader.programId)

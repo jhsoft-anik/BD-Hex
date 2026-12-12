@@ -46,6 +46,10 @@ object TerrainBuilder {
     88.45 to 26.30,
   )
 
+  /** Border polygon in world XZ (for the minimap). */
+  fun borderWorld(): List<Pair<Float, Float>> =
+    border.map { (lon, lat) -> GeoMap.lonToWorldX(lon) to GeoMap.latToWorldZ(lat) }
+
   private data class Seg(val ax: Float, val az: Float, val bx: Float, val bz: Float)
 
   private val riverSegs: List<Seg> = GeoMap.rivers.flatMap { river ->

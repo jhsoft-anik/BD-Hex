@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,13 +36,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.bdhex.game.engine.GameRenderer
 import com.bdhex.game.world.GeoMap
+import com.bdhex.game.world.TerrainBuilder
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
@@ -56,11 +61,15 @@ class MainActivity : ComponentActivity() {
         renderer = gameRenderer
         var speedKmh by remember { mutableIntStateOf(0) }
         var districtName by remember { mutableStateOf("Dhaka") }
+        var miniPlayerX by remember { mutableStateOf(0f) }
+        var miniPlayerZ by remember { mutableStateOf(0f) }
         var menuOpen by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
           while (true) {
             speedKmh = gameRenderer.speedKmh
             districtName = gameRenderer.districtName
+            miniPlayerX = gameRenderer.playerX
+            miniPlayerZ = gameRenderer.playerZ
             delay(150)
           }
         }
@@ -113,6 +122,49 @@ class MainActivity : ComponentActivity() {
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFF9FC3D8),
               )
+            }
+          }
+
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xB30B1D26),
+            modifier = Modifier
+              .align(Alignment.TopStart)
+              .padding(start = 16.dp, top = 118.dp),
+          ) {
+            Canvas(modifier = Modifier.size(118.dp)) {
+              val w = size.width
+              val h = size.height
+              val scale = minOf(w / 3400f, h / 4150f)
+              fun mx(wx: Float) = w / 2f + wx * scale
+              fun mz(wz: Float) = h / 2f + wz * scale
+              val land = Path()
+              TerrainBuilder.borderWorld().forEachIndexed { i, p ->
+                if (i == 0) land.moveTo(mx(p.first), mz(p.second)) else land.lineTo(mx(p.first), mz(p.second))
+              }
+              land.close()
+              drawPath(land, color = Color(0xFF356B35))
+              drawPath(land, color = Color(0xFFBFE3BF), style = Stroke(width = 1.5f))
+              for (river in GeoMap.rivers) {
+                val rp = Path()
+                river.points.forEachIndexed { i, (lat, lon) ->
+                  val px = mx(GeoMap.lonToWorldX(lon))
+                  val py = mz(GeoMap.latToWorldZ(lat))
+                  if (i == 0) rp.moveTo(px, py) else rp.lineTo(px, py)
+                }
+                drawPath(rp, color = Color(0xFF6EC3FF), style = Stroke(width = 1.6f))
+              }
+              for (d in GeoMap.districts) {
+                drawCircle(
+                  Color(0xCCFFFFFF),
+                  radius = 1.4f,
+                  center = Offset(mx(GeoMap.lonToWorldX(d.lon)), mz(GeoMap.latToWorldZ(d.lat))),
+                )
+              }
+              val pcx = mx(miniPlayerX)
+              val pcy = mz(miniPlayerZ)
+              drawCircle(Color.White, radius = 5f, center = Offset(pcx, pcy))
+              drawCircle(Color(0xFFFFC53D), radius = 3.4f, center = Offset(pcx, pcy))
             }
           }
 
