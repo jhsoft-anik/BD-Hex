@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,9 +48,11 @@ class MainActivity : ComponentActivity() {
         val gameRenderer = remember { GameRenderer(applicationContext) }
         renderer = gameRenderer
         var speedKmh by remember { mutableIntStateOf(0) }
+        var districtName by remember { mutableStateOf("Dhaka") }
         LaunchedEffect(Unit) {
           while (true) {
             speedKmh = gameRenderer.speedKmh
+            districtName = gameRenderer.districtName
             delay(150)
           }
         }
@@ -74,7 +77,7 @@ class MainActivity : ComponentActivity() {
           ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
               Text(
-                text = "BD Hex — Big City",
+                text = "BD Hex — Bangladesh",
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
@@ -84,6 +87,11 @@ class MainActivity : ComponentActivity() {
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color(0xFFFFC53D),
                 fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = "📍 $districtName",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF9FC3D8),
               )
             }
           }

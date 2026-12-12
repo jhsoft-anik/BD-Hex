@@ -197,6 +197,47 @@ object CityScene {
       cols.add(CellCollider(xz.first - 1.0f, xz.first + 1.0f, xz.second - 2.3f, xz.second + 2.3f))
     }
 
+    // P2: district towns at real geo positions (GeoMap). Dhaka is the P1 city.
+    for (district in GeoMap.districts) {
+      val tcx = GeoMap.lonToWorldX(district.lon)
+      val tcz = GeoMap.latToWorldZ(district.lat)
+      if (kotlin.math.hypot(tcx.toDouble(), tcz.toDouble()) < 230.0) continue
+      var ox = -50f
+      while (ox <= 50f) {
+        var oz = -50f
+        while (oz <= 50f) {
+          val bx = tcx + ox + (rnd.nextFloat() - 0.5f) * 6f
+          val bz = tcz + oz + (rnd.nextFloat() - 0.5f) * 6f
+          val bh = TerrainBuilder.heightAt(bx, bz)
+          if (bh > -0.5f) {
+            val tRoll = rnd.nextFloat()
+            if (tRoll < 0.55f) {
+              val isCenter = abs(ox) <= 10f && abs(oz) <= 10f
+              val path = if (isCenter && rnd.nextFloat() < 0.5f) {
+                lowSpecs.random(rnd)
+              } else {
+                (smallSpecs + kaykitSpecs).random(rnd)
+              }
+              val spec = specs[path]
+              if (spec != null) {
+                val yawDeg = (rnd.nextInt(4) * 90).toFloat()
+                val targetH = spec.refHeight * (0.8f + rnd.nextFloat() * 0.4f)
+                val (fw, fd) = footprint(spec, targetH, yawDeg)
+                placed.add(Placed(path, bx, bh, bz, yawDeg, targetH / spec.refHeight))
+                cols.add(CellCollider(bx - fw / 2, bx + fw / 2, bz - fd / 2, bz + fd / 2))
+              }
+            } else if (tRoll < 0.75f) {
+              val treePath = treeSpecs.random(rnd)
+              placed.add(Placed(treePath, bx, bh, bz, rnd.nextFloat() * 360f, 0.85f + rnd.nextFloat() * 0.4f))
+              cols.add(CellCollider(bx - 0.4f, bx + 0.4f, bz - 0.4f, bz + 0.4f))
+            }
+          }
+          oz += 20f
+        }
+        ox += 20f
+      }
+    }
+
     placements = placed
     colliders = cols
   }

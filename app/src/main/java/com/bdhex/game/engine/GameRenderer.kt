@@ -5,12 +5,15 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import com.bdhex.game.world.CityScene
+import com.bdhex.game.world.GeoMap
+import com.bdhex.game.world.TerrainBuilder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -25,6 +28,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   @Volatile var inputSteer: Float = 0f
   @Volatile var inputThrottle: Float = 0f
   @Volatile var speedKmh: Int = 0
+  @Volatile var districtName: String = "Dhaka"
 
   // Simple colour-shader program for ground + blob shadows.
   private var colorProgram = 0
@@ -35,6 +39,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private var groundVertexCount = 0
   private var blobVbo = 0
   private var blobVertexCount = 0
+  private var terrainVbo = 0
+  private var terrainVertexCount = 0
 
   private lateinit var texturedShader: TexturedShaderProgram
   private var models: Map<String, GlbModel> = emptyMap()
@@ -53,6 +59,9 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private var carYaw = 0f
   private var carSpeed = 0f
   private var wheelAngle = 0f
+  private var carY = 0f
+  private var carPitchDeg = 0f
+  private var districtTimer = 0f
 
   // Chase camera (smoothed).
   private var camX = 0f
@@ -69,6 +78,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     loadModels()
     buildColorProgram()
     buildGroundAndBlob()
+    buildTerrain()
     lastNs = System.nanoTime()
   }
 
@@ -185,10 +195,24 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
   }
 
+  private fun buildTerrain() {
+    val mesh = TerrainBuilder.buildMesh()
+    terrainVertexCount = mesh.vertexCount
+    val vbos = IntArray(1)
+    GLES20.glGenBuffers(1, vbos, 0)
+    terrainVbo = vbos[0]
+    val buf: FloatBuffer = ByteBuffer.allocateDirect(mesh.data.size * 4)
+      .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    buf.put(mesh.data).position(0)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, terrainVbo)
+    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, mesh.data.size * 4, buf, GLES20.GL_STATIC_DRAW)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+  }
+
   override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
     GLES20.glViewport(0, 0, width, height)
     val aspect = width.toFloat() / maxOf(1, height).toFloat()
-    Matrix.perspectiveM(proj, 0, 62f, aspect, 0.1f, 900f)
+    Matrix.perspectiveM(proj, 0, 62f, aspect, 0.5f, 6000f)
   }
 
   override fun onDrawFrame(gl: GL10?) {
@@ -222,8 +246,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     for (s in 0 until steps) {
       carX += sin(carYaw) * carSpeed * subDt
       carZ += cos(carYaw) * carSpeed * subDt
-      carX = carX.coerceIn(-215f, 215f)
-      carZ = carZ.coerceIn(-215f, 215f)
+      carX = carX.coerceIn(-1680f, 1680f)
+      carZ = carZ.coerceIn(-1980f, 1980f)
       pushOutColliders()
     }
 
@@ -231,12 +255,28 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     taxiModel?.let { if (it.hasWheels) it.updateWheelSpin(wheelAngle) }
     speedKmh = (abs(carSpeed) * 3.6f).toInt()
 
+    // Follow terrain height + pitch (P2 geo map).
+    val targetY = maxOf(TerrainBuilder.heightAt(carX, carZ), -0.6f)
+    carY += (targetY - carY) * minOf(1f, dt * 10f)
+    val fxh = sin(carYaw)
+    val fzh = cos(carYaw)
+    val hFront = TerrainBuilder.heightAt(carX + fxh * 2.4f, carZ + fzh * 2.4f)
+    val hBack = TerrainBuilder.heightAt(carX - fxh * 2.4f, carZ - fzh * 2.4f)
+    val pitchTarget = -Math.toDegrees(atan2(hFront - hBack, 4.8f).toDouble()).toFloat()
+    carPitchDeg += (pitchTarget - carPitchDeg) * minOf(1f, dt * 6f)
+
+    districtTimer += dt
+    if (districtTimer > 0.3f) {
+      districtTimer = 0f
+      districtName = GeoMap.nearestDistrict(carX, carZ).name
+    }
+
     // Chase camera (smoothed).
     val fx = sin(carYaw)
     val fz = cos(carYaw)
     val desiredX = carX - fx * 11f
     val desiredZ = carZ - fz * 11f
-    val desiredY = 5.2f
+    val desiredY = carY + 5.2f
     if (!camInit) {
       camX = desiredX; camY = desiredY; camZ = desiredZ
       camInit = true
@@ -289,7 +329,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     Matrix.setLookAtM(
       view, 0,
       camX, camY, camZ,
-      carX + fx * 7f, 1.4f, carZ + fz * 7f,
+      carX + fx * 7f, carY + 1.4f, carZ + fz * 7f,
       0f, 1f, 0f,
     )
 
@@ -298,10 +338,11 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     Matrix.setIdentityM(modelMat, 0)
     Matrix.multiplyMM(mvp, 0, proj, 0, view, 0)
     GLES20.glUniformMatrix4fv(cMvpLoc, 1, false, mvp, 0)
+    drawColorVbo(terrainVbo, terrainVertexCount)
     drawColorVbo(groundVbo, groundVertexCount)
 
     // Blob shadow under the taxi
-    drawBlob(carX, 0.06f, carZ, 1.7f)
+    drawBlob(carX, carY + 0.06f, carZ, 1.7f)
 
     // GLB city + taxi (textured shader)
     GLES20.glUseProgram(texturedShader.programId)
@@ -311,7 +352,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     GLES20.glUniform3f(texturedShader.uSunColorLoc, 1.08f, 1.02f, 0.88f)
     GLES20.glUniform3f(texturedShader.uAmbientColorLoc, 0.42f, 0.46f, 0.48f)
     GLES20.glUniform3f(texturedShader.uFogColorLoc, 0.36f, 0.62f, 0.78f)
-    GLES20.glUniform1f(texturedShader.uFogDensityLoc, 0.0016f)
+    GLES20.glUniform1f(texturedShader.uFogDensityLoc, 0.0006f)
     GLES20.glUniform1f(texturedShader.uEmissiveLoc, 0.03f)
 
     val cullRange = 220f
@@ -324,16 +365,19 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     }
 
     taxiModel?.let { taxi ->
-      drawGlb(taxi, carX, 0f, carZ, Math.toDegrees(carYaw.toDouble()).toFloat(), 1f)
+      drawGlb(taxi, carX, carY, carZ, Math.toDegrees(carYaw.toDouble()).toFloat(), 1f, carPitchDeg)
     }
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
   }
 
-  private fun drawGlb(model: GlbModel, x: Float, y: Float, z: Float, yawDeg: Float, scale: Float) {
+  private fun drawGlb(model: GlbModel, x: Float, y: Float, z: Float, yawDeg: Float, scale: Float, pitchDeg: Float = 0f) {
     Matrix.setIdentityM(modelMat, 0)
     Matrix.translateM(modelMat, 0, x, y, z)
     if (abs(yawDeg) > 0.001f) {
       Matrix.rotateM(modelMat, 0, yawDeg, 0f, 1f, 0f)
+    }
+    if (abs(pitchDeg) > 0.001f) {
+      Matrix.rotateM(modelMat, 0, pitchDeg, 1f, 0f, 0f)
     }
     if (abs(scale - 1f) > 0.001f) {
       Matrix.scaleM(modelMat, 0, scale, scale, scale)
