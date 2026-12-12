@@ -7,6 +7,7 @@ import android.opengl.Matrix
 import com.bdhex.game.world.CityScene
 import com.bdhex.game.world.GeoMap
 import com.bdhex.game.world.RoadNetwork
+import com.bdhex.game.world.SignalClock
 import com.bdhex.game.world.TerrainBuilder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -32,6 +33,11 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   @Volatile var speedKmh: Int = 0
   @Volatile var districtName: String = "Dhaka"
   @Volatile var playerX: Float = 0f
+  @Volatile var targetX: Float = 0f
+  @Volatile var targetZ: Float = 0f
+  @Volatile var hasMissionTarget: Boolean = false
+  @Volatile var missionText: String = ""
+  @Volatile var money: Int = 0
   @Volatile var playerZ: Float = 0f
   @Volatile private var pendingTeleportX: Float = 0f
   @Volatile private var pendingTeleportZ: Float = 0f
@@ -56,11 +62,14 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private var bulbVertexCount = 0
   private var bulbData: FloatArray = FloatArray(0)
   private var lastBulbKey: Int = -1
+  private var markerVbo = 0
+  private var markerVertexCount = 0
 
   private lateinit var texturedShader: TexturedShaderProgram
   private var models: Map<String, GlbModel> = emptyMap()
   private var taxiModel: GlbModel? = null
   private var trafficSystem: TrafficSystem? = null
+  private var missionSystem: MissionSystem? = null
 
   private val proj = FloatArray(16)
   private val view = FloatArray(16)
@@ -104,6 +113,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     buildTerrain()
     buildRoads()
     buildTrafficLights()
+    buildMissionMarker()
     lastNs = System.nanoTime()
   }
 
@@ -120,6 +130,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     models = loaded
     taxiModel = loaded["vehicles/car_taxi.glb"]
     trafficSystem = TrafficSystem(loaded)
+    missionSystem = MissionSystem()
   }
 
   private fun compileShader(type: Int, code: String): Int {
@@ -328,17 +339,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     val key = (elapsed / 0.5f).toInt() % 28
     if (key == lastBulbKey) return
     lastBulbKey = key
-    val t = elapsed % 14f
-    fun stateAt(tt: Float): Int {
-      val u = ((tt % 14f) + 14f) % 14f
-      return when {
-        u < 5.9f -> 2
-        u < 7.0f -> 1
-        else -> 0
-      }
-    }
-    val nsState = stateAt(t)
-    val ewState = stateAt(t + 7f)
+    val nsState = SignalClock.nsState()
+    val ewState = SignalClock.ewState()
     val litColors = listOf(
       floatArrayOf(1f, 0.16f, 0.1f),
       floatArrayOf(1f, 0.72f, 0.14f),
@@ -384,6 +386,54 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
   }
 
+  private fun buildMissionMarker() {
+    val top = floatArrayOf(0f, 1.6f, 0f)
+    val bot = floatArrayOf(0f, -1.6f, 0f)
+    val eq = listOf(
+      floatArrayOf(0.9f, 0f, 0f), floatArrayOf(0f, 0f, 0.9f),
+      floatArrayOf(-0.9f, 0f, 0f), floatArrayOf(0f, 0f, -0.9f),
+    )
+    val verts = mutableListOf<Float>()
+    fun tri(a: FloatArray, b: FloatArray, c: FloatArray) {
+      for (p in listOf(a, b, c)) {
+        verts.add(p[0]); verts.add(p[1]); verts.add(p[2])
+        verts.add(1f); verts.add(0.55f); verts.add(0.12f)
+      }
+    }
+    for (i in 0..3) {
+      val e1 = eq[i]
+      val e2 = eq[(i + 1) % 4]
+      tri(top, e1, e2)
+      tri(bot, e2, e1)
+    }
+    val data = verts.toFloatArray()
+    markerVertexCount = data.size / 6
+    val vbos = IntArray(1)
+    GLES20.glGenBuffers(1, vbos, 0)
+    markerVbo = vbos[0]
+    val buf: FloatBuffer = ByteBuffer.allocateDirect(data.size * 4)
+      .order(ByteOrder.nativeOrder()).asFloatBuffer()
+    buf.put(data).position(0)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, markerVbo)
+    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, data.size * 4, buf, GLES20.GL_STATIC_DRAW)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+  }
+
+  private fun drawMissionMarker() {
+    val m = missionSystem ?: return
+    if (!m.hasTarget || markerVbo == 0) return
+    val t = System.nanoTime() / 1_000_000_000f
+    val gy = RoadNetwork.surfaceHeightAt(m.markerX(), m.markerZ())
+    val y = gy + 8f + sin(t * 2.2f) * 0.9f
+    Matrix.setIdentityM(modelMat, 0)
+    Matrix.translateM(modelMat, 0, m.markerX(), y, m.markerZ())
+    Matrix.rotateM(modelMat, 0, (t * 90f) % 360f, 0f, 1f, 0f)
+    Matrix.multiplyMM(tmp, 0, proj, 0, view, 0)
+    Matrix.multiplyMM(tmp2, 0, tmp, 0, modelMat, 0)
+    GLES20.glUniformMatrix4fv(cMvpLoc, 1, false, tmp2, 0)
+    drawColorVbo(markerVbo, markerVertexCount)
+  }
+
   override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
     GLES20.glViewport(0, 0, width, height)
     val aspect = width.toFloat() / maxOf(1, height).toFloat()
@@ -396,6 +446,14 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     lastNs = now
     updateCar(dt)
     trafficSystem?.update(dt)
+    missionSystem?.update(carX, carZ)
+    missionSystem?.let {
+      targetX = it.markerX()
+      targetZ = it.markerZ()
+      hasMissionTarget = it.hasTarget
+      missionText = it.text
+      money = it.money
+    }
     checkTrafficCollisions()
     render()
   }
@@ -569,6 +627,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     drawColorVbo(poleVbo, poleVertexCount)
     updateTrafficLights()
     drawColorVbo(bulbVbo, bulbVertexCount)
+    drawMissionMarker()
     drawColorVbo(groundVbo, groundVertexCount)
 
     // Blob shadow under the taxi

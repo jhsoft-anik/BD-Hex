@@ -63,6 +63,11 @@ class MainActivity : ComponentActivity() {
         var districtName by remember { mutableStateOf("Dhaka") }
         var miniPlayerX by remember { mutableStateOf(0f) }
         var miniPlayerZ by remember { mutableStateOf(0f) }
+        var missionText by remember { mutableStateOf("") }
+        var money by remember { mutableIntStateOf(0) }
+        var missionTargetX by remember { mutableStateOf(0f) }
+        var missionTargetZ by remember { mutableStateOf(0f) }
+        var missionHasTarget by remember { mutableStateOf(false) }
         var menuOpen by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
           while (true) {
@@ -70,6 +75,11 @@ class MainActivity : ComponentActivity() {
             districtName = gameRenderer.districtName
             miniPlayerX = gameRenderer.playerX
             miniPlayerZ = gameRenderer.playerZ
+            missionText = gameRenderer.missionText
+            money = gameRenderer.money
+            missionTargetX = gameRenderer.targetX
+            missionTargetZ = gameRenderer.targetZ
+            missionHasTarget = gameRenderer.hasMissionTarget
             delay(150)
           }
         }
@@ -122,6 +132,18 @@ class MainActivity : ComponentActivity() {
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFF9FC3D8),
               )
+              Text(
+                text = missionText,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Text(
+                text = "💰 ৳$money",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF7BE382),
+                fontWeight = FontWeight.Bold,
+              )
             }
           }
 
@@ -163,6 +185,13 @@ class MainActivity : ComponentActivity() {
               }
               val pcx = mx(miniPlayerX)
               val pcy = mz(miniPlayerZ)
+              if (missionHasTarget) {
+                drawCircle(
+                  Color(0xFFFF5252),
+                  radius = 3f,
+                  center = Offset(mx(missionTargetX), mz(missionTargetZ)),
+                )
+              }
               drawCircle(Color.White, radius = 5f, center = Offset(pcx, pcy))
               drawCircle(Color(0xFFFFC53D), radius = 3.4f, center = Offset(pcx, pcy))
             }

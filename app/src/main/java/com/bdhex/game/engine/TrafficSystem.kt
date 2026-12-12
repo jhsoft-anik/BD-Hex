@@ -1,6 +1,8 @@
 package com.bdhex.game.engine
 
+import com.bdhex.game.world.CityScene
 import com.bdhex.game.world.GeoMap
+import com.bdhex.game.world.SignalClock
 import com.bdhex.game.world.RoadNetwork
 import com.bdhex.game.world.TerrainBuilder
 import kotlin.math.PI
@@ -320,7 +322,26 @@ class TrafficSystem(models: Map<String, GlbModel>) {
       val speedTargetC = if (a.slowTimer > 0f) 0.15f else 1f
       a.speedScale += (speedTargetC - a.speedScale) * minOf(1f, dt * 3f)
       a.dodgeX += (0f - a.dodgeX) * minOf(1f, dt * 1.1f)
-      a.z += a.dirZ * a.speed * a.speedScale * dt
+      // Obey the NS signal: ease to a stop at the stop line on amber/red.
+      var signalStopZ: Float? = null
+      if (SignalClock.nsState() != 2) {
+        for (azv in CityScene.avenueLines) {
+          val stopZ = azv - a.dirZ * 6.5f
+          val before = if (a.dirZ > 0) a.z < stopZ else a.z > stopZ
+          if (before && abs(stopZ - a.z) < 16f) {
+            signalStopZ = stopZ
+            break
+          }
+        }
+      }
+      var moveScale = a.speedScale
+      if (signalStopZ != null) {
+        moveScale *= (abs(signalStopZ - a.z) / 9f).coerceIn(0f, 1f)
+      }
+      a.z += a.dirZ * a.speed * moveScale * dt
+      if (signalStopZ != null) {
+        a.z = if (a.dirZ > 0) min(a.z, signalStopZ) else max(a.z, signalStopZ)
+      }
       if (a.z > 186f) { a.z = 186f; a.dirZ = -1 }
       if (a.z < -186f) { a.z = -186f; a.dirZ = 1 }
       a.x = a.avenueX + (if (a.dirZ > 0) 2.3f else -2.3f) + a.dodgeX
@@ -328,6 +349,25 @@ class TrafficSystem(models: Map<String, GlbModel>) {
       a.yaw = turnToward(a.yaw, yawT, dt * 3.2f)
       a.y = max(TerrainBuilder.heightAt(a.x, a.z), -0.6f)
       a.wheelAngle += a.speed * a.speedScale * dt / a.wheelRadius
+    }
+
+    // City queue spacing: same avenue + direction keeps a gap.
+    for (i in cityAgents.indices) {
+      val a = cityAgents[i]
+      for (j in i + 1 until cityAgents.size) {
+        val b = cityAgents[j]
+        if (a.avenueX != b.avenueX || a.dirZ != b.dirZ) continue
+        val gap = 7.5f
+        if (abs(a.z - b.z) >= gap) continue
+        val aBehind = if (a.dirZ > 0) a.z < b.z else a.z > b.z
+        if (aBehind) {
+          if (a.slowTimer < 0.25f) a.slowTimer = 0.25f
+          a.z = b.z - a.dirZ * gap
+        } else {
+          if (b.slowTimer < 0.25f) b.slowTimer = 0.25f
+          b.z = a.z - b.dirZ * gap
+        }
+      }
     }
 
     for (ship in ships) {
