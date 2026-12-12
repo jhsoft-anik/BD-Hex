@@ -147,9 +147,14 @@ private fun TouchButton(label: String, onPress: () -> Unit, onRelease: () -> Uni
       .background(Color(0xB30B1D26), CircleShape)
       .pointerInput(label) {
         detectTapGestures(
-          onPress = { onPress() },
-          onRelease = { onRelease() },
-          onCancel = { onRelease() },
+          onPress = {
+            onPress()
+            try {
+              awaitRelease()
+            } finally {
+              onRelease()
+            }
+          },
         )
       },
     contentAlignment = Alignment.Center,

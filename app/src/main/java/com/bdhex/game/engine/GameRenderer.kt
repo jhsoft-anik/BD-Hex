@@ -142,8 +142,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
         shade: Float,
       ) {
         val cr = r * shade; val cg = g * shade; val cb = b * shade
-        verts += floatArrayOf(ax, ay, az, cr, cg, cb, bx, by, bz, cr, cg, cb, cx2, cy2, cz2, cr, cg, cb)
-        verts += floatArrayOf(ax, ay, az, cr, cg, cb, cx2, cy2, cz2, cr, cg, cb, dx, dy, dz, cr, cg, cb)
+        verts.addAll(floatArrayOf(ax, ay, az, cr, cg, cb, bx, by, bz, cr, cg, cb, cx2, cy2, cz2, cr, cg, cb).toList())
+        verts.addAll(floatArrayOf(ax, ay, az, cr, cg, cb, cx2, cy2, cz2, cr, cg, cb, dx, dy, dz, cr, cg, cb).toList())
       }
       q(x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 1.0f)
       q(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0.45f)
@@ -170,9 +170,9 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     for (i in 0 until segs) {
       val a0 = (2.0 * Math.PI * i / segs).toFloat()
       val a1 = (2.0 * Math.PI * (i + 1) / segs).toFloat()
-      disc += floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f)
-      disc += floatArrayOf(cos(a0), 0f, sin(a0), 0f, 0f, 0f)
-      disc += floatArrayOf(cos(a1), 0f, sin(a1), 0f, 0f, 0f)
+      disc.addAll(floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f).toList())
+      disc.addAll(floatArrayOf(cos(a0), 0f, sin(a0), 0f, 0f, 0f).toList())
+      disc.addAll(floatArrayOf(cos(a1), 0f, sin(a1), 0f, 0f, 0f).toList())
     }
     val discData = disc.toFloatArray()
     blobVertexCount = discData.size / 6
