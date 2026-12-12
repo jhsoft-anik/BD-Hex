@@ -340,7 +340,7 @@ class TrafficSystem(models: Map<String, GlbModel>) {
       }
       a.z += a.dirZ * a.speed * moveScale * dt
       if (signalStopZ != null) {
-        a.z = if (a.dirZ > 0) min(a.z, signalStopZ) else max(a.z, signalStopZ)
+        a.z = if (a.dirZ > 0) minOf(a.z, signalStopZ) else maxOf(a.z, signalStopZ)
       }
       if (a.z > 186f) { a.z = 186f; a.dirZ = -1 }
       if (a.z < -186f) { a.z = -186f; a.dirZ = 1 }
