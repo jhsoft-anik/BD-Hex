@@ -66,6 +66,13 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private var cPosLoc = -1
   private var cColorLoc = -1
   private var cMvpLoc = -1
+  private var cFogColorLoc = -1
+  private var cFogDensityLoc = -1
+  // Horizon colour shared by sky dome bottom, clear colour and all fog.
+  private val horizonR = 0.78f
+  private val horizonG = 0.87f
+  private val horizonB = 0.98f
+  private val fogDensity = 0.0011f
   private var groundVbo = 0
   private var groundVertexCount = 0
   private var blobVbo = 0
@@ -195,9 +202,12 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       attribute vec3 aColor;
       uniform mat4 uMvpMatrix;
       varying vec3 vColor;
+      varying float vViewDist;
       void main() {
-        gl_Position = uMvpMatrix * vec4(aPos, 1.0);
+        vec4 clipPos = uMvpMatrix * vec4(aPos, 1.0);
+        gl_Position = clipPos;
         vColor = aColor;
+        vViewDist = clipPos.w;
       }
       """,
     )
@@ -206,7 +216,14 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       """
       precision mediump float;
       varying vec3 vColor;
-      void main() { gl_FragColor = vec4(vColor, 1.0); }
+      varying float vViewDist;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      void main() {
+        float fogDist = max(vViewDist, 0.0) * uFogDensity;
+        float fogFactor = clamp(1.0 - exp(-(fogDist * fogDist)), 0.0, 1.0);
+        gl_FragColor = vec4(mix(vColor, uFogColor, fogFactor), 1.0);
+      }
       """,
     )
     colorProgram = GLES20.glCreateProgram()
@@ -220,6 +237,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     cPosLoc = GLES20.glGetAttribLocation(colorProgram, "aPos")
     cColorLoc = GLES20.glGetAttribLocation(colorProgram, "aColor")
     cMvpLoc = GLES20.glGetUniformLocation(colorProgram, "uMvpMatrix")
+    cFogColorLoc = GLES20.glGetUniformLocation(colorProgram, "uFogColor")
+    cFogDensityLoc = GLES20.glGetUniformLocation(colorProgram, "uFogDensity")
   }
 
   private fun buildGroundAndBlob() {
@@ -316,12 +335,15 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
 
   private fun buildSky() {
     // Gradient sky dome (colour shader, horizontal ring bands).
+    // Bottom band = fog/horizon colour exactly, so fogged terrain,
+    // sky and clear colour meet with no visible seam. Every ring is
+    // blue (B > G > R); no green anywhere in the sky.
     val rings = listOf(
-      Triple(-60f, 4600f, floatArrayOf(0.80f, 0.88f, 0.96f)),
-      Triple(140f, 4600f, floatArrayOf(0.76f, 0.86f, 0.95f)),
-      Triple(420f, 4500f, floatArrayOf(0.60f, 0.76f, 0.94f)),
-      Triple(900f, 4300f, floatArrayOf(0.46f, 0.67f, 0.92f)),
-      Triple(1600f, 3800f, floatArrayOf(0.35f, 0.60f, 0.90f)),
+      Triple(-60f, 4600f, floatArrayOf(horizonR, horizonG, horizonB)),
+      Triple(140f, 4600f, floatArrayOf(horizonR, horizonG, horizonB)),
+      Triple(420f, 4500f, floatArrayOf(0.62f, 0.77f, 0.94f)),
+      Triple(900f, 4300f, floatArrayOf(0.47f, 0.68f, 0.92f)),
+      Triple(1600f, 3800f, floatArrayOf(0.36f, 0.61f, 0.90f)),
       Triple(2500f, 2600f, floatArrayOf(0.28f, 0.55f, 0.88f)),
     )
     val segs = 28
@@ -575,7 +597,10 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     Matrix.multiplyMM(tmp, 0, proj, 0, view, 0)
     Matrix.multiplyMM(tmp2, 0, tmp, 0, modelMat, 0)
     GLES20.glUniformMatrix4fv(cMvpLoc, 1, false, tmp2, 0)
+    // Keep the mission marker visible from far away (no fog on it).
+    GLES20.glUniform1f(cFogDensityLoc, 0f)
     drawColorVbo(markerVbo, markerVertexCount)
+    GLES20.glUniform1f(cFogDensityLoc, fogDensity)
   }
 
   override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -936,7 +961,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   }
 
   private fun render() {
-    GLES20.glClearColor(0.72f, 0.83f, 0.95f, 1f)
+    GLES20.glClearColor(horizonR, horizonG, horizonB, 1f)
     GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
     val fx = sin(curCamYaw)
@@ -953,12 +978,28 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       0f, 1f, 0f,
     )
 
-    // Ground (colour shader)
+    // Sky dome first, centred on the camera so it never clips or
+    // disappears when the player is far from the origin. Exempt from
+    // fog (at ~4.6 km fog would wash the gradient to one flat colour);
+    // its bottom band is the horizon colour, matching fog + clear.
     GLES20.glUseProgram(colorProgram)
+    Matrix.setIdentityM(modelMat, 0)
+    Matrix.translateM(modelMat, 0, camX, 0f, camZ)
+    Matrix.multiplyMM(mvp, 0, proj, 0, view, 0)
+    Matrix.multiplyMM(tmp, 0, mvp, 0, modelMat, 0)
+    GLES20.glUniformMatrix4fv(cMvpLoc, 1, false, tmp, 0)
+    GLES20.glUniform3f(cFogColorLoc, horizonR, horizonG, horizonB)
+    GLES20.glUniform1f(cFogDensityLoc, 0f)
+    drawColorVbo(skyVbo, skyVertexCount)
+
+    // Terrain/roads fade to the horizon colour with distance, so the
+    // distant green land melts into pale blue instead of running sharp
+    // green into the sky. (The colour-shader fog uniforms were defined
+    // but never set before, so this fog never actually applied.)
     Matrix.setIdentityM(modelMat, 0)
     Matrix.multiplyMM(mvp, 0, proj, 0, view, 0)
     GLES20.glUniformMatrix4fv(cMvpLoc, 1, false, mvp, 0)
-    drawColorVbo(skyVbo, skyVertexCount)
+    GLES20.glUniform1f(cFogDensityLoc, fogDensity)
     drawColorVbo(terrainVbo, terrainVertexCount)
     drawColorVbo(roadVbo, roadVertexCount)
     drawColorVbo(poleVbo, poleVertexCount)
@@ -977,8 +1018,8 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     GLES20.glUniform3f(texturedShader.uLightDirLoc, 0.35f, 0.75f, 0.45f)
     GLES20.glUniform3f(texturedShader.uSunColorLoc, 1.08f, 1.02f, 0.88f)
     GLES20.glUniform3f(texturedShader.uAmbientColorLoc, 0.42f, 0.46f, 0.48f)
-    GLES20.glUniform3f(texturedShader.uFogColorLoc, 0.75f, 0.85f, 0.95f)
-    GLES20.glUniform1f(texturedShader.uFogDensityLoc, 0.0011f)
+    GLES20.glUniform3f(texturedShader.uFogColorLoc, horizonR, horizonG, horizonB)
+    GLES20.glUniform1f(texturedShader.uFogDensityLoc, fogDensity)
     GLES20.glUniform1f(texturedShader.uEmissiveLoc, 0.03f)
 
     // Parked cars keep a static wheel pose; traffic/player set their own angle per draw.
