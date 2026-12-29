@@ -77,6 +77,10 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
   private var groundVertexCount = 0
   private var blobVbo = 0
   private var blobVertexCount = 0
+  // Soft contact-shadow program (feathered unit disc in blobVbo).
+  private var blobProgram = 0
+  private var bPosLoc = -1
+  private var bMvpLoc = -1
   private var terrainVbo = 0
   private var terrainVertexCount = 0
   private var roadVbo = 0
@@ -152,6 +156,7 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     texturedShader = TexturedShaderProgram()
     loadModels()
     buildColorProgram()
+    buildBlobProgram()
     buildGroundAndBlob()
     buildTerrain()
     buildRoads()
@@ -239,6 +244,44 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     cMvpLoc = GLES20.glGetUniformLocation(colorProgram, "uMvpMatrix")
     cFogColorLoc = GLES20.glGetUniformLocation(colorProgram, "uFogColor")
     cFogDensityLoc = GLES20.glGetUniformLocation(colorProgram, "uFogDensity")
+  }
+
+  /** Feathered contact-shadow shader for the unit disc in [blobVbo]. */
+  private fun buildBlobProgram() {
+    val vs = compileShader(
+      GLES20.GL_VERTEX_SHADER,
+      """
+      attribute vec3 aPos;
+      uniform mat4 uMvpMatrix;
+      varying vec2 vLocal;
+      void main() {
+        gl_Position = uMvpMatrix * vec4(aPos, 1.0);
+        vLocal = aPos.xz;
+      }
+      """,
+    )
+    val fs = compileShader(
+      GLES20.GL_FRAGMENT_SHADER,
+      """
+      precision mediump float;
+      varying vec2 vLocal;
+      void main() {
+        float d = length(vLocal);
+        float a = (1.0 - smoothstep(0.45, 1.0, d)) * 0.42;
+        if (a < 0.003) discard;
+        gl_FragColor = vec4(vec3(0.03, 0.03, 0.035), a);
+      }
+      """,
+    )
+    blobProgram = GLES20.glCreateProgram()
+    GLES20.glAttachShader(blobProgram, vs)
+    GLES20.glAttachShader(blobProgram, fs)
+    GLES20.glBindAttribLocation(blobProgram, 0, "aPos")
+    GLES20.glLinkProgram(blobProgram)
+    GLES20.glDeleteShader(vs)
+    GLES20.glDeleteShader(fs)
+    bPosLoc = GLES20.glGetAttribLocation(blobProgram, "aPos")
+    bMvpLoc = GLES20.glGetUniformLocation(blobProgram, "uMvpMatrix")
   }
 
   private fun buildGroundAndBlob() {
@@ -1008,8 +1051,22 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     drawMissionMarker()
     drawColorVbo(groundVbo, groundVertexCount)
 
-    // Blob shadow under the taxi
-    // Player blob shadow removed (read as a black disc, not a shadow).
+    // Soft contact shadows grounding the hero entities. This engine
+    // has no shadow maps; a feathered blob (alpha falloff in the blob
+    // shader) grounds the car/character without the hard black-disc
+    // look the old solid blob had.
+    val taxiGroundY = if (onFoot) maxOf(RoadNetwork.surfaceHeightAt(carX, carZ), -0.6f) else carY
+    drawBlobShadow(
+      carX, taxiGroundY + 0.04f, carZ,
+      Math.toDegrees(carYaw.toDouble()).toFloat(), 1.25f, 2.5f,
+    )
+    if (onFoot && !swimmingNow) {
+      val footGroundY = maxOf(RoadNetwork.surfaceHeightAt(footX, footZ), -0.6f)
+      drawBlobShadow(
+        footX, footGroundY + 0.04f, footZ,
+        Math.toDegrees(footYaw.toDouble()).toFloat(), 0.5f, 0.5f,
+      )
+    }
 
     // GLB city + taxi (textured shader)
     GLES20.glUseProgram(texturedShader.programId)
@@ -1027,20 +1084,23 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
       models[carPath]?.let { m -> if (m.hasWheels) m.updateWheelSpin(0f) }
     }
 
+    // Cull around the entity the camera follows (foot when on foot,
+    // not the parked car — otherwise nearby buildings vanish while
+    // walking away from the car).
     val cullRange = 220f
     for (p in CityScene.placements) {
-      val dx = p.x - carX
-      val dz = p.z - carZ
+      val dx = p.x - entX
+      val dz = p.z - entZ
       if (dx * dx + dz * dz > cullRange * cullRange) continue
       val model = models[p.assetPath] ?: continue
       drawGlb(model, p.x, p.y, p.z, p.yawDeg, p.scale)
     }
 
-    trafficSystem?.draw { model, x, y, z, yawDeg, pitchDeg, wheel ->
+    trafficSystem?.draw(entX, entZ) { model, x, y, z, yawDeg, pitchDeg, wheel ->
       if (model.hasWheels) model.updateWheelSpin(wheel)
       drawGlb(model, x, y, z, yawDeg, 1f, pitchDeg)
     }
-    pedestrianSystem?.draw { model, x, y, z, yawDeg, pitchDeg, phase ->
+    pedestrianSystem?.draw(entX, entZ) { model, x, y, z, yawDeg, pitchDeg, phase ->
       if (model.hasLimbs) model.updateLimbSwing(phase)
       drawGlb(model, x, y, z, yawDeg, 1f, pitchDeg)
     }
@@ -1110,13 +1170,28 @@ class GameRenderer(private val appContext: Context) : GLSurfaceView.Renderer {
     GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
   }
 
-  private fun drawBlob(x: Float, y: Float, z: Float, radius: Float) {
+  /** Feathered elliptical contact shadow on the ground under an entity. */
+  private fun drawBlobShadow(x: Float, y: Float, z: Float, yawDeg: Float, halfW: Float, halfL: Float) {
+    if (blobProgram == 0 || blobVertexCount == 0 || bPosLoc < 0) return
+    GLES20.glUseProgram(blobProgram)
+    GLES20.glEnable(GLES20.GL_BLEND)
+    GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+    GLES20.glDepthMask(false)
     Matrix.setIdentityM(modelMat, 0)
     Matrix.translateM(modelMat, 0, x, y, z)
-    Matrix.scaleM(modelMat, 0, radius, 1f, radius)
-    Matrix.multiplyMM(tmp, 0, proj, 0, view, 0)
-    Matrix.multiplyMM(tmp2, 0, tmp, 0, modelMat, 0)
-    GLES20.glUniformMatrix4fv(cMvpLoc, 1, false, tmp2, 0)
-    drawColorVbo(blobVbo, blobVertexCount)
+    if (abs(yawDeg) > 0.001f) {
+      Matrix.rotateM(modelMat, 0, yawDeg, 0f, 1f, 0f)
+    }
+    Matrix.scaleM(modelMat, 0, halfW, 1f, halfL)
+    Matrix.multiplyMM(mvp, 0, proj, 0, view, 0)
+    Matrix.multiplyMM(tmp, 0, mvp, 0, modelMat, 0)
+    GLES20.glUniformMatrix4fv(bMvpLoc, 1, false, tmp, 0)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, blobVbo)
+    GLES20.glEnableVertexAttribArray(bPosLoc)
+    GLES20.glVertexAttribPointer(bPosLoc, 3, GLES20.GL_FLOAT, false, 24, 0)
+    GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, blobVertexCount)
+    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+    GLES20.glDepthMask(true)
+    GLES20.glDisable(GLES20.GL_BLEND)
   }
 }

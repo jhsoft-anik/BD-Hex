@@ -393,14 +393,27 @@ class TrafficSystem(models: Map<String, GlbModel>) {
     ship.y = TerrainBuilder.heightAt(ship.x, ship.z) - 0.35f
   }
 
-  fun draw(drawAgent: (model: GlbModel, x: Float, y: Float, z: Float, yawDeg: Float, pitchDeg: Float, wheelAngle: Float) -> Unit) {
+  fun draw(playerX: Float, playerZ: Float, drawAgent: (model: GlbModel, x: Float, y: Float, z: Float, yawDeg: Float, pitchDeg: Float, wheelAngle: Float) -> Unit) {
+    // Agents beyond 350 m are >90% fogged out anyway; skip their GPU
+    // draw (and wheel-buffer uploads) instead of drawing all agents
+    // across the whole map every frame.
+    val cullD2 = 350f * 350f
     for (a in highwayAgents) {
+      val dx = a.x - playerX
+      val dz = a.z - playerZ
+      if (dx * dx + dz * dz > cullD2) continue
       drawAgent(a.model, a.x, a.y, a.z, Math.toDegrees(a.yaw.toDouble()).toFloat(), a.pitchDeg, a.wheelAngle)
     }
     for (a in cityAgents) {
+      val dx = a.x - playerX
+      val dz = a.z - playerZ
+      if (dx * dx + dz * dz > cullD2) continue
       drawAgent(a.model, a.x, a.y, a.z, Math.toDegrees(a.yaw.toDouble()).toFloat(), 0f, a.wheelAngle)
     }
     for (ship in ships) {
+      val dx = ship.x - playerX
+      val dz = ship.z - playerZ
+      if (dx * dx + dz * dz > cullD2) continue
       drawAgent(ship.model, ship.x, ship.y, ship.z, Math.toDegrees(ship.yaw.toDouble()).toFloat(), 0f, 0f)
     }
   }

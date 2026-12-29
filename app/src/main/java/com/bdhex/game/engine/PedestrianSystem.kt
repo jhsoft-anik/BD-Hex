@@ -65,8 +65,14 @@ class PedestrianSystem(models: Map<String, GlbModel>) {
     }
   }
 
-  fun draw(drawAgent: (model: GlbModel, x: Float, y: Float, z: Float, yawDeg: Float, pitchDeg: Float, wheelAngle: Float) -> Unit) {
+  fun draw(playerX: Float, playerZ: Float, drawAgent: (model: GlbModel, x: Float, y: Float, z: Float, yawDeg: Float, pitchDeg: Float, wheelAngle: Float) -> Unit) {
+    // Same 350 m draw cull as traffic (walkers beyond it are invisible
+    // in fog; skip their GPU draw instead of drawing the whole city).
+    val cullD2 = 350f * 350f
     for (w in walkers) {
+      val dx = w.x - playerX
+      val dz = w.z - playerZ
+      if (dx * dx + dz * dz > cullD2) continue
       val bob = abs(kotlin.math.sin(w.phase)) * 0.05f
       drawAgent(w.model, w.x, w.y + bob, w.z, Math.toDegrees(w.yaw.toDouble()).toFloat(), 0f, w.phase)
     }
