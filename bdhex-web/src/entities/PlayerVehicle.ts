@@ -41,8 +41,88 @@ export class PlayerVehicle {
     this.pos.y = heightAt(this.pos.x, this.pos.z);
   }
 
+  private headlightMats: THREE.MeshStandardMaterial[] = [];
+  private taillightMats: THREE.MeshStandardMaterial[] = [];
+
+  /**
+   * Material upgrade pass (pack §1/§2): hero paint gets clearcoat,
+   * glass gets dark tinted reflections, tires go matte rubber, light
+   * lenses get emissive. Physical materials stay on this hero only.
+   */
+  private upgradeMaterials(root: THREE.Object3D): void {
+    const wheelRoots = new Set<THREE.Object3D>(AssetManager.findWheels(root));
+    const inWheel = (o: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = o;
+      while (cur) {
+        if (wheelRoots.has(cur)) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+    root.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const meshName = o.name.toLowerCase();
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      const upgraded = mats.map((m) => {
+        const name = `${meshName} ${m.name ?? ''}`.toLowerCase();
+        const base = m as THREE.MeshStandardMaterial;
+        if (name.includes('tail') || (name.includes('rear') && name.includes('light'))) {
+          const mat = base.clone();
+          mat.emissive = new THREE.Color('#ff2a1e');
+          mat.emissiveIntensity = 0.7;
+          mat.roughness = 0.35;
+          this.taillightMats.push(mat);
+          return mat;
+        }
+        if (name.includes('head') && name.includes('light')) {
+          const mat = base.clone();
+          mat.emissive = new THREE.Color('#ffe6b0');
+          mat.emissiveIntensity = 0.25;
+          mat.roughness = 0.3;
+          this.headlightMats.push(mat);
+          return mat;
+        }
+        if (inWheel(o) || name.includes('tire') || name.includes('tyre')) {
+          const mat = base.clone();
+          if (!name.includes('rim') && !name.includes('hub')) {
+            mat.color = new THREE.Color('#171717');
+            mat.roughness = 0.96;
+            mat.metalness = 0;
+          } else {
+            mat.roughness = 0.45;
+            mat.metalness = 0.7;
+          }
+          return mat;
+        }
+        if (name.includes('glass') || name.includes('window') || name.includes('windshield')) {
+          const mat = new THREE.MeshPhysicalMaterial({
+            color: '#131c26',
+            roughness: 0.06,
+            metalness: 0.1,
+            clearcoat: 1,
+            clearcoatRoughness: 0.06,
+            envMapIntensity: 1.7,
+          });
+          return mat;
+        }
+        const paint = new THREE.MeshPhysicalMaterial({
+          map: base.map ?? null,
+          color: base.color ? base.color.clone() : new THREE.Color('#ffffff'),
+          roughness: 0.34,
+          metalness: 0.28,
+          clearcoat: 1,
+          clearcoatRoughness: 0.12,
+          envMapIntensity: 1.25,
+        });
+        return paint;
+      });
+      o.material = Array.isArray(o.material) ? upgraded : upgraded[0];
+    });
+  }
+
   async load(assets: AssetManager): Promise<void> {
     const inst = await assets.instantiate('car_taxi');
+    this.upgradeMaterials(inst);
     AssetManager.setShadowFlags(inst, true, true);
     this.group.add(inst);
     this.wheels = AssetManager.findWheels(inst);
@@ -151,6 +231,8 @@ export class PlayerVehicle {
 
   setHeadlights(on: boolean): void {
     for (const s of this.headlights) s.intensity = on ? 260 : 0;
+    for (const m of this.headlightMats) m.emissiveIntensity = on ? 2.2 : 0.25;
+    for (const m of this.taillightMats) m.emissiveIntensity = on ? 1.6 : 0.7;
   }
 
   groundHeightAt(roadHeightAt: (x: number, z: number) => number): number {

@@ -20,14 +20,17 @@ export class LightingRig {
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
     const cam = this.sun.shadow.camera;
-    cam.left = -55;
-    cam.right = 55;
-    cam.top = 55;
-    cam.bottom = -55;
+    cam.left = -50;
+    cam.right = 50;
+    cam.top = 50;
+    cam.bottom = -50;
     cam.near = 1;
     cam.far = 260;
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.6;
+    cam.updateProjectionMatrix();
+    // Tuned for ~0.1 m texels (100 m / 1024): near-zero bias + modest
+    // normal bias removes acne without peter-panning contact shadows.
+    this.sun.shadow.bias = -0.0002;
+    this.sun.shadow.normalBias = 0.08;
     scene.add(this.sun);
     scene.add(this.sun.target);
   }

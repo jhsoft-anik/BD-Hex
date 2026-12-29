@@ -152,17 +152,312 @@ export class ProceduralPbrFactory {
   }
 
   makeGrass(repeat = 1): PbrSet {
+    // Patchy dry/monsoon ground: olive-khaki with soil patches, never
+    // saturated neon green (pack §1/§4).
     const rng = mulberry32(303);
     const [c, ctx] = this.canvas();
-    ctx.fillStyle = '#4c7231';
+    ctx.fillStyle = '#66713c';
     ctx.fillRect(0, 0, this.size, this.size);
-    // Large tonal patches (paddy/dry variation), then blade speckle.
-    this.speckle(ctx, rng, 240, ['#557d2e', '#40662a', '#678a38', '#7d8f45', '#8f9550'], 12, 54, 0.35);
-    this.speckle(ctx, rng, 6500, ['#38591f', '#5d8435', '#77993f', '#2f4d1c'], 0.7, 2.4, 0.85);
-    this.speckle(ctx, rng, 40, ['#6d5b3a', '#7a6a44'], 3, 10, 0.3); // soil flecks
+    this.speckle(ctx, rng, 260, ['#71804a', '#5c6b35', '#8a8455', '#77683f', '#6d7a42'], 12, 56, 0.4);
+    this.speckle(ctx, rng, 90, ['#7a6242', '#6b5638'], 8, 26, 0.35); // bare soil
+    this.speckle(ctx, rng, 6500, ['#57663a', '#6e7d45', '#7d8a52', '#4c5a30'], 0.7, 2.4, 0.85);
+    this.speckle(ctx, rng, 60, ['#6d5b3a', '#7a6a44'], 3, 10, 0.3);
     const rough = this.greyCanvas(rng, 240, 30);
     const bump = this.greyCanvas(rng, 128, 110);
     return this.finish(c, rough, bump, repeat);
+  }
+
+  /**
+   * One 10 m x 12 m road segment: weathered asphalt, twin tire-wear
+   * bands, dirt bleeding in at both edges, solid white edge lines and
+   * a worn dashed centre line (drawn into the albedo, eroded with
+   * asphalt speckle). Repeat along the street length by caller.
+   */
+  makeAsphaltRoad(): PbrSet {
+    const rng = mulberry32(707);
+    const S = this.size;
+    const [c, ctx] = this.canvas();
+    ctx.fillStyle = '#343438';
+    ctx.fillRect(0, 0, S, S);
+    this.speckle(ctx, rng, 5200, ['#2b2b2f', '#414147', '#4c4c52', '#26262a'], 0.6, 2.2, 0.85);
+    this.speckle(ctx, rng, 24, ['#2e2e33', '#3f3f45'], 16, 52, 0.16); // patches
+    // Tire wear: slightly darker polished bands in each lane.
+    for (const [x0, x1] of [
+      [S * 0.24, S * 0.4],
+      [S * 0.6, S * 0.76],
+    ]) {
+      const grad = ctx.createLinearGradient(x0, 0, x1, 0);
+      grad.addColorStop(0, 'rgba(18,18,20,0)');
+      grad.addColorStop(0.5, 'rgba(18,18,20,0.22)');
+      grad.addColorStop(1, 'rgba(18,18,20,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(x0, 0, x1 - x0, S);
+    }
+    // Edge dirt ingrowth.
+    for (const [x0, x1] of [
+      [0, S * 0.09],
+      [S * 0.91, S],
+    ]) {
+      const grad = ctx.createLinearGradient(x0, 0, x1, 0);
+      grad.addColorStop(0, 'rgba(110,92,64,0.55)');
+      grad.addColorStop(1, 'rgba(110,92,64,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(x0, 0, x1 - x0, S);
+    }
+    this.cracks(ctx, rng, 8, '#1b1b1e');
+    // Edge lines (solid) + worn centre dash.
+    ctx.fillStyle = 'rgba(226,228,220,0.88)';
+    ctx.fillRect(S * 0.042, 0, S * 0.014, S);
+    ctx.fillRect(S * 0.944, 0, S * 0.014, S);
+    ctx.fillRect(S * 0.486, S * 0.1, S * 0.028, S * 0.34);
+    this.speckle(ctx, rng, 260, ['#343438', '#3a3a3f'], 0.8, 2.6, 0.5); // wear the paint
+    const roughC = this.greyCanvas(rng, 222, 45);
+    const rctx = roughC.getContext('2d');
+    if (rctx) {
+      rctx.fillStyle = 'rgb(185,185,185)';
+      rctx.fillRect(S * 0.042, 0, S * 0.014, S);
+      rctx.fillRect(S * 0.944, 0, S * 0.014, S);
+      rctx.fillRect(S * 0.486, S * 0.1, S * 0.028, S * 0.34);
+    }
+    const bump = this.greyCanvas(rng, 128, 85);
+    const set = this.finish(c, roughC, bump, 1);
+    for (const t of [set.map, set.roughnessMap, set.bumpMap]) t.repeat.set(1, 25);
+    return set;
+  }
+
+  /** Sidewalk slab: light concrete, transverse expansion joints, centre groove. */
+  makeSidewalk(): PbrSet {
+    const rng = mulberry32(808);
+    const S = this.size;
+    const [c, ctx] = this.canvas();
+    ctx.fillStyle = '#a49e92';
+    ctx.fillRect(0, 0, S, S);
+    this.speckle(ctx, rng, 2600, ['#98938a', '#b0aa9e', '#8f8a7f'], 0.6, 2.2, 0.6);
+    this.speckle(ctx, rng, 16, ['#8a857a'], 14, 40, 0.18);
+    ctx.strokeStyle = '#6f6a60';
+    ctx.lineWidth = 4;
+    for (let y = 0; y <= S; y += S / 4) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(S, y);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, S / 2);
+    ctx.lineTo(S, S / 2);
+    ctx.stroke();
+    const rough = this.greyCanvas(rng, 230, 35);
+    const bumpC = this.greyCanvas(rng, 135, 60);
+    const bctx = bumpC.getContext('2d');
+    if (bctx) {
+      bctx.strokeStyle = '#2e2e2e';
+      bctx.lineWidth = 5;
+      for (let y = 0; y <= S; y += S / 4) {
+        bctx.beginPath();
+        bctx.moveTo(0, y);
+        bctx.lineTo(S, y);
+        bctx.stroke();
+      }
+    }
+    const set = this.finish(c, rough, bumpC, 1);
+    for (const t of [set.map, set.roughnessMap, set.bumpMap]) t.repeat.set(1, 60);
+    return set;
+  }
+
+  /**
+   * Leaf-cluster alpha texture for layered tree canopies (crossed
+   * cards): hundreds of rotated leaf ellipses, denser in the middle,
+   * transparent gaps at the edges. Use with alphaTest.
+   */
+  makeLeafTexture(): THREE.CanvasTexture {
+    const rng = mulberry32(909);
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const ctx = c.getContext('2d');
+    if (!ctx) throw new Error('2D canvas unavailable');
+    ctx.clearRect(0, 0, 256, 256);
+    const greens = ['#3d6028', '#4c7434', '#5d8740', '#2f4d20', '#6d9950', '#577d3a'];
+    for (let i = 0; i < 520; i++) {
+      const ang = rng() * Math.PI * 2;
+      const rad = Math.pow(rng(), 0.6) * 118;
+      const x = 128 + Math.cos(ang) * rad;
+      const y = 128 + Math.sin(ang) * rad;
+      const len = 9 + rng() * 17;
+      const wid = len * 0.42;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rng() * Math.PI * 2);
+      ctx.fillStyle = greens[Math.floor(rng() * greens.length)];
+      ctx.globalAlpha = 0.82 + rng() * 0.18;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, len / 2, wid / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  }
+
+  /**
+   * Building facade PBR set: plaster (or brick) base, recessed glossy
+   * windows with frames/sills/grime streaks, plus a Bengali shopfront
+   * sign band and dark glass ground floor. One canvas
+   * maps a whole facade face; caller generates 1 texture set per
+   * floors/cols/sign combination and reuses it across similar blocks.
+   */
+  makeFacade(opts: {
+    seed: number;
+    base: string;
+    floors: number;
+    cols: number;
+    signText: string;
+    signColor: string;
+    brick?: boolean;
+  }): PbrSet {
+    const rng = mulberry32(opts.seed);
+    const S = this.size;
+    const [c, ctx] = this.canvas();
+    const [rc, rctx] = this.canvas();
+    const [bc, bctx] = this.canvas();
+    ctx.fillStyle = opts.base;
+    ctx.fillRect(0, 0, S, S);
+    rctx.fillStyle = 'rgb(205,205,205)';
+    rctx.fillRect(0, 0, S, S);
+    bctx.fillStyle = 'rgb(150,150,150)';
+    bctx.fillRect(0, 0, S, S);
+
+    if (opts.brick) {
+      const bh = 26;
+      const bw = 96;
+      for (let y = 0, row = 0; y < S; y += bh, row++) {
+        const off = row % 2 === 0 ? 0 : -bw / 2;
+        for (let x = off; x < S; x += bw) {
+          ctx.fillStyle = `rgba(0,0,0,${0.04 + rng() * 0.1})`;
+          ctx.fillRect(x + 2, y + 2, bw - 4, bh - 4);
+          bctx.fillStyle = 'rgb(120,120,120)';
+          bctx.fillRect(x + 2, y + 2, bw - 4, bh - 4);
+        }
+      }
+    } else {
+      this.speckle(ctx, rng, 3200, ['rgba(0,0,0,0.16)', 'rgba(255,255,255,0.13)'], 0.6, 2.2, 0.5);
+    }
+    // Weather stains running down from the eaves.
+    for (let i = 0; i < 22; i++) {
+      const x = rng() * S;
+      const len = 40 + rng() * 150;
+      const grad = ctx.createLinearGradient(0, 0, 0, len);
+      grad.addColorStop(0, 'rgba(40,36,30,0.28)');
+      grad.addColorStop(1, 'rgba(40,36,30,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(x, 0, 3 + rng() * 9, len);
+    }
+
+    const groundTop = Math.round(S * 0.78);
+    const upperH = groundTop;
+    const rowH = upperH / Math.max(1, opts.floors);
+    const colW = S / Math.max(1, opts.cols);
+    for (let f = 0; f < opts.floors; f++) {
+      const cy = f * rowH + rowH * 0.5;
+      // Floor separator shadow line.
+      ctx.fillStyle = 'rgba(0,0,0,0.18)';
+      ctx.fillRect(0, (f + 1) * rowH - 2, S, 3);
+      for (let col = 0; col < opts.cols; col++) {
+        const cx = col * colW + colW * 0.5;
+        const ww = colW * 0.52;
+        const wh = rowH * 0.56;
+        const x0 = cx - ww / 2;
+        const y0 = cy - wh / 2;
+        // Frame + recess.
+        ctx.fillStyle = '#ddd8cc';
+        ctx.fillRect(x0 - 3, y0 - 3, ww + 6, wh + 6);
+        bctx.fillStyle = 'rgb(185,185,185)';
+        bctx.fillRect(x0 - 3, y0 - 3, ww + 6, wh + 6);
+        const lit = rng() < 0.14;
+        const glass = ctx.createLinearGradient(x0, y0, x0, y0 + wh);
+        if (lit) {
+          glass.addColorStop(0, '#8a6c3c');
+          glass.addColorStop(1, '#5c4626');
+        } else {
+          glass.addColorStop(0, '#3d5a76');
+          glass.addColorStop(0.45, '#1d2f44');
+          glass.addColorStop(1, '#101b28');
+        }
+        ctx.fillStyle = glass;
+        ctx.fillRect(x0, y0, ww, wh);
+        // Sky reflection streak.
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.beginPath();
+        ctx.moveTo(x0 + ww * 0.12, y0 + wh);
+        ctx.lineTo(x0 + ww * 0.42, y0);
+        ctx.lineTo(x0 + ww * 0.6, y0);
+        ctx.lineTo(x0 + ww * 0.3, y0 + wh);
+        ctx.closePath();
+        ctx.fill();
+        // Centre mullion.
+        ctx.fillStyle = 'rgba(210,205,195,0.9)';
+        ctx.fillRect(cx - 1.5, y0, 3, wh);
+        // Roughness: glossy glass; bump: recessed.
+        rctx.fillStyle = 'rgb(58,58,58)';
+        rctx.fillRect(x0, y0, ww, wh);
+        bctx.fillStyle = 'rgb(72,72,72)';
+        bctx.fillRect(x0, y0, ww, wh);
+        // Sill shadow + grime drip below window.
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.fillRect(x0 - 3, y0 + wh + 3, ww + 6, 4);
+        const drip = ctx.createLinearGradient(0, y0 + wh + 6, 0, y0 + wh + 6 + rowH * 0.3);
+        drip.addColorStop(0, 'rgba(35,32,28,0.32)');
+        drip.addColorStop(1, 'rgba(35,32,28,0)');
+        ctx.fillStyle = drip;
+        ctx.fillRect(x0 + ww * 0.3, y0 + wh + 6, ww * 0.4, rowH * 0.3);
+      }
+    }
+
+    // Ground floor: sign band + shopfront glass.
+    ctx.fillStyle = opts.signColor;
+    ctx.fillRect(0, groundTop, S, 36);
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.font = 'bold 24px "Noto Sans Bengali", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(opts.signText, S / 2, groundTop + 19);
+    rctx.fillStyle = 'rgb(140,140,140)';
+    rctx.fillRect(0, groundTop, S, 36);
+    const shopY = groundTop + 36;
+    const shopH = S - shopY;
+    const segs = 3;
+    for (let i = 0; i < segs; i++) {
+      const x0 = (S / segs) * i + 6;
+      const w = S / segs - 12;
+      const g = ctx.createLinearGradient(0, shopY, 0, S);
+      g.addColorStop(0, '#2c3e50');
+      g.addColorStop(1, '#0e1620');
+      ctx.fillStyle = g;
+      ctx.fillRect(x0, shopY + 4, w, shopH - 8);
+      ctx.fillStyle = 'rgba(255,255,255,0.13)';
+      ctx.beginPath();
+      ctx.moveTo(x0 + w * 0.15, S - 4);
+      ctx.lineTo(x0 + w * 0.4, shopY + 4);
+      ctx.lineTo(x0 + w * 0.55, shopY + 4);
+      ctx.lineTo(x0 + w * 0.3, S - 4);
+      ctx.closePath();
+      ctx.fill();
+      rctx.fillStyle = 'rgb(70,70,70)';
+      rctx.fillRect(x0, shopY + 4, w, shopH - 8);
+      bctx.fillStyle = 'rgb(80,80,80)';
+      bctx.fillRect(x0, shopY + 4, w, shopH - 8);
+    }
+    // Bottom splash grime.
+    const boot = ctx.createLinearGradient(0, S - 26, 0, S);
+    boot.addColorStop(0, 'rgba(30,26,22,0)');
+    boot.addColorStop(1, 'rgba(30,26,22,0.4)');
+    ctx.fillStyle = boot;
+    ctx.fillRect(0, S - 26, S, 26);
+
+    return this.finish(c, rc, bc, 1);
   }
 
   makeBrick(repeat = 1): PbrSet {

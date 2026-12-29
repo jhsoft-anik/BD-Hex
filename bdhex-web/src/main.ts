@@ -2,22 +2,19 @@ import * as THREE from 'three';
 import { AudioManager } from './core/AudioManager';
 import { Engine } from './core/Engine';
 import { Loop } from './core/Loop';
-import { QualityManager } from './core/QualityManager';
+import { QualityManager, type QualityTier } from './core/QualityManager';
 import { CameraRig } from './entities/CameraRig';
-import { PedestrianManager } from './entities/PedestrianManager';
 import { PlayerVehicle } from './entities/PlayerVehicle';
-import { TrafficManager } from './entities/TrafficManager';
-import { MissionManager } from './gameplay/MissionManager';
 import { MobileControls } from './input/MobileControls';
-import { Atmosphere } from './rendering/Atmosphere';
+import { Atmosphere, type TimeOfDay } from './rendering/Atmosphere';
 import { LightingRig } from './rendering/LightingRig';
 import { ProceduralPbrFactory } from './rendering/ProceduralPbrFactory';
 import { AssetManager } from './world/AssetManager';
-import { DistrictWorld } from './world/DistrictWorld';
+import { DemoStreet } from './world/DemoStreet';
 import { heightAt, nearestDistrict } from './world/geo';
-import { PropScatter } from './world/PropScatter';
 import { RoadBuilder } from './world/RoadBuilder';
 import { TerrainSystem } from './world/TerrainSystem';
+import { DebugPanel } from './ui/DebugPanel';
 import { Hud } from './ui/Hud';
 import { t } from './ui/i18n';
 
@@ -35,11 +32,12 @@ interface FootState {
 }
 
 /**
- * BD Hex web entry: quality-aware boot, asset manifest loading with a
- * visible loading state, fixed-step game loop, pause on hidden tab,
- * and resize handling via Engine's ResizeObserver. Vehicle/on-foot
- * modes mirror the legacy Kotlin game (drive, exit near the car,
- * walk/sprint/jump/swim).
+ * Phase 1 vertical slice boot: physical Sky + PMREM env (optional
+ * HDRI override), procedural PBR demo street (300 m), drivable hero
+ * car + on-foot character, chase camera, touch/keyboard controls and
+ * the collapsible debug panel. Full-map systems (DistrictWorld,
+ * TrafficManager highway agents, MissionManager) stay in the repo
+ * for the next phase and are intentionally not booted here.
  */
 async function main(): Promise<void> {
   const app = document.getElementById('app');
@@ -48,7 +46,7 @@ async function main(): Promise<void> {
 
   const loading = document.createElement('div');
   loading.className = 'hud-loading';
-  loading.innerHTML = `<div>${t('loading')}</div><div class="sub">BD Hex · Three.js PBR</div>`;
+  loading.innerHTML = `<div>${t('loading')}</div><div class="sub">BD Hex · Three.js PBR · Phase 1 Demo Street</div>`;
   hudRoot.appendChild(loading);
   const setStatus = (msg: string): void => {
     const sub = loading.querySelector('.sub');
@@ -70,38 +68,32 @@ async function main(): Promise<void> {
   const factory = new ProceduralPbrFactory();
   const contactTex = factory.makeContactShadowTexture();
 
-  const atmosphere = new Atmosphere(scene);
+  const atmosphere = new Atmosphere(scene, engine.renderer);
   const lighting = new LightingRig(scene, quality.settings);
-  const applyTime = (tod: ReturnType<Atmosphere['nextTimeOfDay']>): void => {
-    atmosphere.applyTimeOfDay(tod, lighting.sun, lighting.hemi, (v) => engine.setExposure(v));
-    lighting.setSunDir(atmosphere.sunDir);
-    vehicle.setHeadlights(tod === 'night');
-  };
+
+  setStatus('loading sky environment…');
+  await atmosphere.tryLoadHdri(); // silent fallback to generated sky PMREM
 
   setStatus('building terrain…');
   const terrain = new TerrainSystem(scene, factory);
-  const roads = new RoadBuilder(scene, factory);
+  const roads = new RoadBuilder(scene, factory, contactTex);
+  const demo = new DemoStreet(scene, factory);
+  const colliders = [...roads.colliders, ...demo.colliders];
 
-  setStatus('loading assets (manifest)…');
+  setStatus('loading hero vehicle…');
   const assets = new AssetManager();
   await assets.init();
-
-  const world = new DistrictWorld(assets);
-  await world.build((msg) => setStatus(msg));
-  scene.add(world.group);
-
-  const props = new PropScatter(scene, assets, factory, world.treeSpots, contactTex);
-  void props;
-  void roads;
-
   const vehicle = new PlayerVehicle(scene, contactTex);
   await vehicle.load(assets);
 
-  const traffic = new TrafficManager(scene, assets, contactTex);
-  const pedestrians = new PedestrianManager(scene, assets, contactTex);
-  const missions = new MissionManager(scene);
+  const applyTime = (tod: TimeOfDay): void => {
+    atmosphere.applyPreset(tod, lighting, (v) => engine.setExposure(v));
+    lighting.setSunDir(atmosphere.sunDir);
+    vehicle.setHeadlights(tod === 'night');
+    roads.setNightLights(tod === 'night');
+  };
 
-  // On-foot character (skinned GLB if it loads; taxi remains drivable).
+  // On-foot character (skinned GLB walk/run/idle when clips exist).
   const footGroup = await assets.instantiateCharacter('biz');
   AssetManager.setShadowFlags(footGroup, true, true);
   const footMixer = new THREE.AnimationMixer(footGroup);
@@ -149,44 +141,54 @@ async function main(): Promise<void> {
   const audio = new AudioManager();
   const controls = new MobileControls(hudRoot);
   controls.onUnlock = () => audio.unlock();
-  controls.onCameraReset = () => rig.reset();
 
   const hud = new Hud(hudRoot);
+  const panel = new DebugPanel(hudRoot, {
+    onTimeOfDay: (tod) => applyTime(tod),
+    onQuality: (tier: QualityTier) => {
+      quality.setTier(tier);
+      lighting.applySettings(quality.settings);
+    },
+    onFogDensity: (d) => {
+      atmosphere.fog.density = d;
+    },
+    onExposure: (v) => engine.setExposure(v),
+  });
   hud.onQualityCycle = () => {
     const tier = quality.cycle();
     lighting.applySettings(quality.settings);
-    loadingStatusTier(tier);
+    panel.setQuality(tier);
   };
   hud.onTimeCycle = () => {
     const tod = atmosphere.nextTimeOfDay();
     applyTime(tod);
+    panel.setTimeOfDay(tod);
+    panel.setFogDensity(atmosphere.currentPreset().fogDensity);
+    panel.setExposure(atmosphere.currentPreset().exposure);
   };
   hud.onSoundToggle = () => audio.setMuted(!audio.muted);
-  const loadingStatusTier = (tier: string): void => {
-    console.info(`[BDHex] quality tier → ${tier}`);
-  };
+  panel.setTimeOfDay('morning');
+  panel.setQuality(quality.tier);
 
-  // Loading done — reveal the game (canvas was behind the overlay).
   loading.remove();
   controls.setVisible(true);
-  applyTime('day');
-  loadingStatusTier(quality.tier);
+  applyTime('morning');
+  panel.setFogDensity(atmosphere.currentPreset().fogDensity);
+  panel.setExposure(atmosphere.currentPreset().exposure);
 
   const rig = new CameraRig(camera);
   rig.snapBehind(vehicle.pos.x, vehicle.pos.y, vehicle.pos.z, vehicle.yaw, false);
+  controls.onCameraReset = () => rig.reset();
 
   const roadHeightAt = (x: number, z: number): number => heightAt(x, z);
   let elapsed = 0;
-  let crashCooldown = 0;
   let lastHudAt = 0;
   let districtTimer = 0;
   let districtName = 'Dhaka';
-  let targetVec = new THREE.Vector3();
+  const missionLabel = '🏙️ Demo Street · 300m';
 
   const step = (dt: number): void => {
     elapsed += dt;
-    if (crashCooldown > 0) crashCooldown -= dt;
-
     const [dragX, dragY] = controls.consumeDrag();
     rig.addDrag(dragX, dragY);
 
@@ -216,44 +218,21 @@ async function main(): Promise<void> {
     if (onFoot) {
       updateFoot(dt);
     } else {
-      vehicle.update(dt, controls.state.steer, controls.state.throttle, world.colliders, roadHeightAt);
+      vehicle.update(dt, controls.state.steer, controls.state.throttle, colliders, roadHeightAt);
       audio.setEngine(Math.abs(vehicle.speed) / 21, true);
     }
 
-    traffic.update(dt);
-    const entX = onFoot ? foot.x : vehicle.pos.x;
-    const entZ = onFoot ? foot.z : vehicle.pos.z;
-    const entYaw = onFoot ? foot.yaw : vehicle.yaw;
-    const entY = onFoot ? foot.y : vehicle.pos.y;
-    traffic.drawCull(entX, entZ);
-
-    const hit = traffic.collidePlayer(entX, entZ, entYaw, onFoot ? 0.42 : 1.12, onFoot ? 0 : 1.15);
-    if (hit) {
-      if (onFoot) {
-        foot.x += hit.nx * hit.penetration;
-        foot.z += hit.nz * hit.penetration;
-      } else {
-        vehicle.pos.x += hit.nx * hit.penetration;
-        vehicle.pos.z += hit.nz * hit.penetration;
-        vehicle.speed *= 0.35;
-      }
-      if (crashCooldown <= 0) {
-        audio.crash();
-        crashCooldown = 0.45;
-      }
-    }
-
-    pedestrians.update(dt, entX, entZ);
-    world.update(entX, entZ);
     terrain.update(dt);
-    missions.update(entX, entZ, elapsed);
-
     districtTimer += dt;
     if (districtTimer > 0.3) {
       districtTimer = 0;
-      districtName = nearestDistrict(entX, entZ).name;
+      districtName = nearestDistrict(onFoot ? foot.x : vehicle.pos.x, onFoot ? foot.z : vehicle.pos.z).name;
     }
 
+    const entX = onFoot ? foot.x : vehicle.pos.x;
+    const entY = onFoot ? foot.y : vehicle.pos.y;
+    const entZ = onFoot ? foot.z : vehicle.pos.z;
+    const entYaw = onFoot ? foot.yaw : vehicle.yaw;
     const speedNorm = onFoot
       ? Math.min(1, Math.abs(foot.speed) / 9.5)
       : Math.min(1, Math.abs(vehicle.speed) / 21);
@@ -268,8 +247,7 @@ async function main(): Promise<void> {
     foot.swimming = groundH < -0.5;
     const sprinting = (controls.state.sprintToggle || controls.state.shiftHeld) && !foot.swimming;
     const fwdMax = foot.swimming ? 2.4 : sprinting ? 9.5 : 4.6;
-    foot.speed =
-      throttle > 0.05 ? throttle * fwdMax : throttle < -0.05 ? throttle * 2.0 : 0;
+    foot.speed = throttle > 0.05 ? throttle * fwdMax : throttle < -0.05 ? throttle * 2.0 : 0;
 
     if (controls.consumeJump() && foot.grounded && !foot.swimming) {
       foot.vy = 7.2;
@@ -307,12 +285,6 @@ async function main(): Promise<void> {
     audio.setEngine(0, false);
   }
 
-  let prevMoney = missions.money;
-  missions.onEvent = (e) => {
-    if (e === 'pickup') audio.pickup();
-    if (e === 'deliver') audio.cash();
-  };
-
   const loop = new Loop(1 / 60, step, () => {
     const entX = onFoot ? foot.x : vehicle.pos.x;
     const entY = onFoot ? foot.y : vehicle.pos.y;
@@ -326,13 +298,12 @@ async function main(): Promise<void> {
       lastHudAt = now;
       quality.evaluate(loop.avgFrameMs);
       lighting.applySettings(quality.settings);
-      missions.targetPos(targetVec);
       hud.update(
         {
           speedKmh: onFoot ? Math.round(Math.abs(foot.speed) * 3.6) : vehicle.speedKmh,
           district: districtName,
-          mission: missions.text,
-          money: missions.money,
+          mission: missionLabel,
+          money: 0,
           onFoot,
           qualityLabel: quality.tier.toUpperCase(),
           timeLabel: atmosphere.timeOfDay.toUpperCase(),
@@ -341,28 +312,24 @@ async function main(): Promise<void> {
         },
         entX,
         entZ,
-        targetVec.x,
-        targetVec.z,
-        missions.hasTarget,
+        0,
+        0,
+        false,
       );
-      if (missions.money > prevMoney) audio.cash();
-      prevMoney = missions.money;
+      panel.updateFps(loop.avgFrameMs);
     }
   });
   loop.onFps = (avgMs) => quality.evaluate(avgMs);
   loop.start();
 
-  // Pause simulation cost when the tab/app is hidden; resume cleanly.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      audio.setEngine(0, false);
-    }
+    if (document.hidden) audio.setEngine(0, false);
   });
-
   window.addEventListener('beforeunload', () => {
     loop.stop();
     engine.dispose();
   });
+  void elapsed;
 }
 
 void main().catch((err: unknown) => {
