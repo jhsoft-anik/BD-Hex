@@ -8,10 +8,10 @@ export interface QualitySettings {
 }
 
 export const QUALITY_PRESETS: Record<QualityTier, QualitySettings> = {
-  low: { maxDpr: 1.0, shadowMapSize: 1024, fxaa: false, bloom: false },
+  low: { maxDpr: 0.8, shadowMapSize: 1024, fxaa: false, bloom: false },
   // Post chain (FXAA+bloom) is High-only per Phase 4: Medium renders
   // direct for maximum mobile FPS, High pays for measured polish.
-  medium: { maxDpr: 1.25, shadowMapSize: 1024, fxaa: false, bloom: false },
+  medium: { maxDpr: 1.0, shadowMapSize: 1024, fxaa: false, bloom: false },
   high: { maxDpr: 1.5, shadowMapSize: 2048, fxaa: true, bloom: true },
 };
 
@@ -41,7 +41,7 @@ export class QualityManager {
     const cores = navigator.hardwareConcurrency ?? 4;
     const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
     if (cores <= 4 || mem <= 3) return 'low';
-    if (cores >= 6 && mem >= 6) return 'high';
+    if (cores >= 8 && mem >= 8) return 'high';
     return 'medium';
   }
 

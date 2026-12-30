@@ -68,7 +68,9 @@ export class Hud {
 
     const minimapWrap = document.createElement('div');
     minimapWrap.className = 'minimap-wrap';
+    minimapWrap.title = t('minimapTitle', locale);
     minimapWrap.innerHTML = `<canvas id="minimap" width="170" height="200" aria-label="${t('minimapTitle', locale)}"></canvas>`;
+    minimapWrap.addEventListener('click', () => minimapWrap.classList.toggle('expanded'));
     root.appendChild(minimapWrap);
 
     const q = (id: string): HTMLElement => {

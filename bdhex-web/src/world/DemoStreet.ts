@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ProceduralPbrFactory, PbrSet } from '../rendering/ProceduralPbrFactory';
+import { AssetManager } from './AssetManager';
 import type { BoxCollider } from './DistrictWorld';
 import { mulberry32 } from './geo';
 import { BASE_Y, STREET_HALF_LEN } from './RoadBuilder';
@@ -139,15 +140,14 @@ export class DemoStreet {
         };
         const front = facadeMaterial(variant);
         const sideM = sideMaterial(base, brick);
-        // Box material order: [+x, -x, +y, -y, +z, -z]
-        const mats =
-          side < 0
-            ? [front, sideM, roofMat, roofMat, sideM, sideM]
-            : [sideM, front, roofMat, roofMat, sideM, sideM];
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(depth, h, frontage), mats);
+        void sideM;
+        const mats = [front, roofMat];
+        const mesh = new THREE.Mesh(AssetManager.makeBuildingGeometry(depth, h, frontage), mats);
         mesh.position.set(cx, BASE_Y + h / 2, cz);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        mesh.updateMatrix();
+        mesh.matrixAutoUpdate = false;
         this.group.add(mesh);
         this.colliders.push({
           minX: cx - depth / 2,
@@ -158,7 +158,7 @@ export class DemoStreet {
 
         // Parapet rim (instanced thin boxes around the roof edge).
         const topY = BASE_Y + h;
-        const px = frontX + depth;
+        const px = depth;
         const pz = frontage;
         const rim = (
           lx: number,

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { PbrSet, ProceduralPbrFactory } from '../rendering/ProceduralPbrFactory';
+import { AssetManager } from './AssetManager';
 import { DISTRICTS } from './districtData';
 import { heightAt, latToWorldZ, lonToWorldX, mulberry32, riverDistanceAt } from './geo';
 
@@ -26,7 +27,7 @@ interface TownGroup {
   group: THREE.Group;
 }
 
-const STREAM_RADIUS_SQ = 550 * 550;
+const STREAM_RADIUS_SQ = 360 * 360;
 const SIGNS: Array<[string, string]> = [
   ['বাজারের দোকান', '#144d8f'],
   ['চায়ের দোকান', '#0d7377'],
@@ -146,12 +147,14 @@ export class DistrictWorld {
     );
     const side = this.sideMaterial(base, brick);
     const roof = side;
-    // Box mats: [+x, -x, +y, -y, +z, -z]; facade on +z, yaw rotates it.
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [side, side, roof, roof, front, side]);
+    // 2 material groups (all sides facade, top/bottom roof) = 2 draws.
+    const mesh = new THREE.Mesh(AssetManager.makeBuildingGeometry(w, h, d), [front, roof]);
     mesh.position.set(wx, y + h / 2, wz);
     mesh.rotation.y = THREE.MathUtils.degToRad(yawDeg);
-    mesh.castShadow = true;
+    mesh.castShadow = false; // town buildings never cast (shadow cam is +-50m anyway)
     mesh.receiveShadow = true;
+    mesh.updateMatrix();
+    mesh.matrixAutoUpdate = false;
     parent.add(mesh);
     const swap = yawDeg === 90 || yawDeg === 270;
     const fw = swap ? d : w;
@@ -185,7 +188,7 @@ export class DistrictWorld {
             // addBuilding computed height/collider at the local coords;
             // fix collider + mesh Y grounding to world values.
             const mesh = local.children[local.children.length - 1] as THREE.Mesh;
-            if (mesh) mesh.position.y = bh + (mesh.geometry as THREE.BoxGeometry).parameters.height / 2;
+            if (mesh) { mesh.position.y = bh + (mesh.geometry as THREE.BoxGeometry).parameters.height / 2; mesh.updateMatrix(); }
             if (this.colliders.length > before) {
               const c = this.colliders[this.colliders.length - 1];
               const dx = bx - tcx;
@@ -241,7 +244,7 @@ export class DistrictWorld {
         const before = this.colliders.length;
         this.addBuilding(group, hx - vx, hz - vz, rnd);
         const mesh = group.children[group.children.length - 1] as THREE.Mesh;
-        if (mesh) mesh.position.y = hh + (mesh.geometry as THREE.BoxGeometry).parameters.height / 2;
+        if (mesh) { mesh.position.y = hh + (mesh.geometry as THREE.BoxGeometry).parameters.height / 2; mesh.updateMatrix(); }
         if (this.colliders.length > before) {
           const c = this.colliders[this.colliders.length - 1];
           const hw = (c.maxX - c.minX) / 2;

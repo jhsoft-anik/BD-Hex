@@ -51,7 +51,7 @@ export class PlayerVehicle {
     this.taillightMats = lights.taillightMats;
     AssetManager.setShadowFlags(inst, true, true);
     this.group.add(inst);
-    this.wheels = AssetManager.findWheels(inst);
+    this.wheels = AssetManager.wrapWheels(inst);
     // Night headlights: one low-cost spot pair on the hero vehicle only.
     for (const s of [-0.8, 0.8]) {
       const spot = new THREE.SpotLight('#ffe9b0', 0, 60, 0.5, 0.5, 1.2);

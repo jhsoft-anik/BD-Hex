@@ -435,12 +435,63 @@ export class AssetManager {
     });
   }
 
+  /**
+   * Wrap each wheel node in a pivot at its true bounds centre so spin
+   * rotates around the axle even when GLB vertices are baked in car
+   * space (OBJ-converted KayKit wheels orbit otherwise — the broken
+   * wheel bug). Pivot Euler order YXZ: yaw-steer then spin.
+   */
+  static wrapWheels(group: THREE.Object3D): THREE.Object3D[] {
+    group.updateMatrixWorld(true);
+    const wheels = AssetManager.findWheels(group);
+    const pivots: THREE.Object3D[] = [];
+    for (const w of wheels) {
+      const box = new THREE.Box3().setFromObject(w, true);
+      if (box.isEmpty() || !w.parent) {
+        pivots.push(w);
+        continue;
+      }
+      const center = box.getCenter(new THREE.Vector3());
+      const pivot = new THREE.Group();
+      pivot.name = `${w.name}_pivot`;
+      pivot.rotation.order = 'YXZ';
+      const parent = w.parent;
+      parent.add(pivot);
+      pivot.position.copy(parent.worldToLocal(center.clone()));
+      pivot.attach(w);
+      pivots.push(pivot);
+    }
+    return pivots;
+  }
+
+  /**
+   * Box with 2 material groups (sides=0, top/bottom=1) instead of 6 —
+   * a district full of buildings costs 2 draws each, not 6.
+   */
+  static makeBuildingGeometry(w: number, h: number, d: number): THREE.BoxGeometry {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const idx = geo.index;
+    if (idx) {
+      const a = Array.from(idx.array);
+      idx.array.set([...a.slice(0, 12), ...a.slice(24, 36), ...a.slice(12, 24)]);
+      idx.needsUpdate = true;
+    }
+    geo.clearGroups();
+    geo.addGroup(0, 24, 0);
+    geo.addGroup(24, 12, 1);
+    return geo;
+  }
+
   static findWheels(group: THREE.Object3D): THREE.Object3D[] {
-    const wheels: THREE.Object3D[] = [];
+    // KayKit-style GLBs nest the wheel mesh under a *_pivot group placed
+    // at the wheel centre; rotating the inner mesh (whose origin is the
+    // model centre) would orbit the geometry. Prefer pivots.
+    const all: THREE.Object3D[] = [];
     group.traverse((o) => {
-      if (o.name.toLowerCase().includes('wheel')) wheels.push(o);
+      if (o.name.toLowerCase().includes('wheel')) all.push(o);
     });
-    return wheels;
+    const pivots = all.filter((o) => o.name.toLowerCase().includes('pivot'));
+    return pivots.length > 0 ? pivots : all;
   }
 
   static findByName(group: THREE.Object3D, name: string): THREE.Object3D | null {

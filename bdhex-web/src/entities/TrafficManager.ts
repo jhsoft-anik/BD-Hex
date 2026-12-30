@@ -144,7 +144,7 @@ export class TrafficManager {
         const sample = this.roads.edgeSampleAt(edgeIdx, s0);
         const agent: HighwayAgent = {
           model,
-          wheels: AssetManager.findWheels(model),
+          wheels: AssetManager.wrapWheels(model),
           tailMats: lights.taillightMats,
           cone,
           edgeIdx,
@@ -192,7 +192,7 @@ export class TrafficManager {
         const avenueX = lanes[idx % lanes.length];
         const a: CityAgent = {
           model,
-          wheels: AssetManager.findWheels(model),
+          wheels: AssetManager.wrapWheels(model),
           tailMats: lights.taillightMats,
           cone,
           avenueX,
