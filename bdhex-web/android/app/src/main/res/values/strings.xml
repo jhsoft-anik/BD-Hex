@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BD Hex</string>
+    <string name="title_activity_main">BD Hex</string>
+    <string name="package_name">com.bdhex.game</string>
+    <string name="custom_url_scheme">com.bdhex.game</string>
+</resources>

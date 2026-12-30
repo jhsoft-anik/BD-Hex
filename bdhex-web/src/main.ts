@@ -4,15 +4,21 @@ import { Engine } from './core/Engine';
 import { Loop } from './core/Loop';
 import { QualityManager, type QualityTier } from './core/QualityManager';
 import { CameraRig } from './entities/CameraRig';
+import { MissionManager } from './gameplay/MissionManager';
+import { PedestrianManager } from './entities/PedestrianManager';
 import { PlayerVehicle } from './entities/PlayerVehicle';
-import { StreetTraffic } from './entities/StreetTraffic';
+import { TrafficManager } from './entities/TrafficManager';
+import { RainSystem } from './rendering/RainSystem';
+import { DistrictWorld } from './world/DistrictWorld';
+import { RoadNetworkWorld } from './world/RoadNetwork';
 import { MobileControls } from './input/MobileControls';
 import { Atmosphere, type TimeOfDay } from './rendering/Atmosphere';
 import { LightingRig } from './rendering/LightingRig';
 import { ProceduralPbrFactory } from './rendering/ProceduralPbrFactory';
 import { AssetManager } from './world/AssetManager';
 import { DemoStreet } from './world/DemoStreet';
-import { heightAt, nearestDistrict } from './world/geo';
+import { DISTRICTS } from './world/districtData';
+import { heightAt, latToWorldZ, lonToWorldX, nearestDistrict, riverDistanceAt } from './world/geo';
 import { RoadBuilder } from './world/RoadBuilder';
 import { TerrainSystem } from './world/TerrainSystem';
 import { DebugPanel } from './ui/DebugPanel';
@@ -89,46 +95,101 @@ async function main(): Promise<void> {
     sidewalk: sidewalkSet,
   });
   const demo = new DemoStreet(scene, factory);
-  const colliders = [...roads.colliders, ...demo.colliders];
+
+  setStatus('building highway network…');
+  const roadNetwork = new RoadNetworkWorld(scene, factory, asphaltSet);
+  const districtWorld = new DistrictWorld(scene, factory);
+  districtWorld.build((msg) => setStatus(msg));
+  const colliders = [...roads.colliders, ...demo.colliders, ...districtWorld.colliders];
 
   setStatus('loading hero vehicle…');
   const vehicle = new PlayerVehicle(scene, contactTex);
   await vehicle.load(assets);
 
-  setStatus('placing street traffic…');
-  const streetTraffic = new StreetTraffic(scene, assets, contactTex);
-  await streetTraffic.build();
+  setStatus('placing traffic…');
+  const traffic = new TrafficManager(scene, assets, contactTex, roadNetwork);
+  const pedestrians = new PedestrianManager(scene, assets, contactTex);
+  const missions = new MissionManager(scene);
+  const rain = new RainSystem(scene);
+  let monsoonOn = false;
+  const applyMonsoon = (): void => {
+    const wet = monsoonOn && quality.tier !== 'low';
+    roads.setWet(wet);
+    rain.setVisible(wet);
+  };
+
 
   const applyTime = (tod: TimeOfDay): void => {
     atmosphere.applyPreset(tod, lighting, (v) => engine.setExposure(v));
     lighting.setSunDir(atmosphere.sunDir);
     vehicle.setHeadlights(tod === 'night');
     roads.setNightLights(tod === 'night');
+    demo.setNightGlow(tod === 'night');
+    districtWorld.setNightGlow(tod === 'night');
+    traffic.setNightMode(tod === 'night');
   };
 
-  // On-foot character (skinned GLB walk/run/idle when clips exist).
-  const footGroup = await assets.instantiateCharacter('player_biz');
-  AssetManager.setShadowFlags(footGroup, true, true);
-  const footMixer = new THREE.AnimationMixer(footGroup);
-  const footClips = await assets.animations('player_biz');
-  const clipFor = (name: string): THREE.AnimationAction | null => {
-    const clip = footClips.find((c) => c.name.toLowerCase().includes(name.toLowerCase()));
-    return clip ? footMixer.clipAction(clip) : null;
+  // On-foot character variants (legacy start-menu picker): three
+  // skinned GLB models, persisted choice, walk/run/idle clips each.
+  interface FootVariant {
+    group: THREE.Group;
+    mixer: THREE.AnimationMixer;
+    idle: THREE.AnimationAction | null;
+    walk: THREE.AnimationAction | null;
+    run: THREE.AnimationAction | null;
+  }
+  const footVariants: FootVariant[] = [];
+  for (const key of ['player_biz', 'player_casual', 'player_farmer']) {
+    const group = await assets.instantiateCharacter(key);
+    AssetManager.setShadowFlags(group, true, true);
+    const mixer = new THREE.AnimationMixer(group);
+    const clips = await assets.animations(key);
+    const clipFor = (name: string): THREE.AnimationAction | null => {
+      const clip = clips.find((c) => c.name.toLowerCase().includes(name.toLowerCase()));
+      return clip ? mixer.clipAction(clip) : null;
+    };
+    const idle = clipFor('idle');
+    idle?.play();
+    group.visible = false;
+    scene.add(group);
+    const contact = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: contactTex, transparent: true, depthWrite: false }),
+    );
+    contact.rotation.x = -Math.PI / 2;
+    contact.position.y = 0.05;
+    contact.renderOrder = 3;
+    group.add(contact);
+    footVariants.push({ group, mixer, idle, walk: clipFor('walk'), run: clipFor('run') });
+  }
+  let variantIdx = 0;
+  try {
+    variantIdx = Math.min(footVariants.length - 1, Math.max(0, Number(localStorage.getItem('bdhex-web-variant') ?? 0) || 0));
+  } catch {
+    variantIdx = 0;
+  }
+  let footGroup = footVariants[variantIdx]?.group ?? new THREE.Group();
+  let footMixer = footVariants[variantIdx]?.mixer ?? new THREE.AnimationMixer(footGroup);
+  let idleAction = footVariants[variantIdx]?.idle ?? null;
+  let walkAction = footVariants[variantIdx]?.walk ?? null;
+  let runAction = footVariants[variantIdx]?.run ?? null;
+  const setVariant = (i: number): void => {
+    if (i < 0 || i >= footVariants.length || i === variantIdx) return;
+    footGroup.visible = false;
+    variantIdx = i;
+    try {
+      localStorage.setItem('bdhex-web-variant', String(i));
+    } catch {
+      /* ignore */
+    }
+    footGroup = footVariants[i].group;
+    footMixer = footVariants[i].mixer;
+    idleAction = footVariants[i].idle;
+    walkAction = footVariants[i].walk;
+    runAction = footVariants[i].run;
+    currentClip = idleAction;
+    footGroup.visible = onFoot;
   };
-  const idleAction = clipFor('idle');
-  const walkAction = clipFor('walk');
-  const runAction = clipFor('run');
-  idleAction?.play();
-  footGroup.visible = false;
-  scene.add(footGroup);
-  const footContact = new THREE.Mesh(
-    new THREE.PlaneGeometry(1, 1),
-    new THREE.MeshBasicMaterial({ map: contactTex, transparent: true, depthWrite: false }),
-  );
-  footContact.rotation.x = -Math.PI / 2;
-  footContact.position.y = 0.05;
-  footContact.renderOrder = 3;
-  footGroup.add(footContact);
 
   const foot: FootState = {
     x: vehicle.pos.x,
@@ -152,6 +213,10 @@ async function main(): Promise<void> {
   };
 
   const audio = new AudioManager();
+  missions.onEvent = (e) => {
+    if (e === 'pickup') audio.pickup();
+    if (e === 'deliver') audio.cash();
+  };
   const controls = new MobileControls(hudRoot);
   controls.onUnlock = () => {
     audio.unlock();
@@ -164,6 +229,11 @@ async function main(): Promise<void> {
     onQuality: (tier: QualityTier) => {
       quality.setTier(tier);
       lighting.applySettings(quality.settings);
+      applyMonsoon();
+    },
+    onMonsoon: (on) => {
+      monsoonOn = on;
+      applyMonsoon();
     },
     onFogDensity: (d) => {
       atmosphere.fog.density = d;
@@ -183,11 +253,57 @@ async function main(): Promise<void> {
     panel.setExposure(atmosphere.currentPreset().exposure);
   };
   hud.onSoundToggle = () => audio.setMuted(!audio.muted);
+  hud.onDistrictJump = (name) => {
+    const d = DISTRICTS.find((x) => x.name === name);
+    if (!d) return;
+    const wx = lonToWorldX(d.lon);
+    const wz = latToWorldZ(d.lat);
+    vehicle.teleport(wx, wz);
+    foot.x = wx;
+    foot.z = wz;
+    foot.y = Math.max(heightAt(wx, wz), -0.6);
+    rig.reset();
+    rig.snapBehind(vehicle.pos.x, vehicle.pos.y, vehicle.pos.z, vehicle.yaw, false);
+  };
   panel.setTimeOfDay('morning');
   panel.setQuality(quality.tier);
 
   loading.remove();
-  controls.setVisible(true);
+
+  // Legacy start menu: variant picker + start button (also the audio
+  // unlock gesture). Gameplay controls stay hidden until start.
+  controls.setVisible(false);
+  const startOverlay = document.createElement('div');
+  startOverlay.className = 'hud-loading';
+  startOverlay.innerHTML = `
+    <div style="font-size:28px;font-weight:800;letter-spacing:1px">BD HEX</div>
+    <div class="sub">বাংলাদেশ ওপেন ওয়ার্ল্ড</div>
+    <div style="display:flex;gap:12px;margin:10px 0" id="start-variants"></div>
+    <button type="button" id="start-btn" style="background:#ffc53d;color:#0b1d26;border:none;border-radius:24px;padding:12px 34px;font-size:17px;font-weight:800;cursor:pointer;pointer-events:auto">▶ খেলা শুরু</button>
+    <div class="sub">🚶 নামা/ওঠা · 🏃 দৌড় · ⤒ লাফ — কীবোর্ডে E / Shift / Space</div>
+  `;
+  hudRoot.appendChild(startOverlay);
+  const variantColors = ['#2b3245', '#6b7a8a', '#5a6b35'];
+  const variantsRow = startOverlay.querySelector('#start-variants') as HTMLElement;
+  variantColors.forEach((color, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.style.cssText = `width:56px;height:56px;border-radius:50%;background:${color};border:${i === variantIdx ? '3px solid #ffffff' : '3px solid rgba(255,255,255,0.25)'};cursor:pointer;pointer-events:auto`;
+    b.setAttribute('aria-label', `character ${i + 1}`);
+    b.addEventListener('click', () => {
+      setVariant(i);
+      variantsRow.querySelectorAll('button').forEach((el, j) => {
+        (el as HTMLButtonElement).style.border = j === i ? '3px solid #ffffff' : '3px solid rgba(255,255,255,0.25)';
+      });
+    });
+    variantsRow.appendChild(b);
+  });
+  (startOverlay.querySelector('#start-btn') as HTMLButtonElement).addEventListener('click', () => {
+    startOverlay.remove();
+    controls.setVisible(true);
+    audio.unlock();
+    void audio.loadSamples(assets.sounds);
+  });
   applyTime('morning');
   panel.setFogDensity(atmosphere.currentPreset().fogDensity);
   panel.setExposure(atmosphere.currentPreset().exposure);
@@ -196,12 +312,13 @@ async function main(): Promise<void> {
   rig.snapBehind(vehicle.pos.x, vehicle.pos.y, vehicle.pos.z, vehicle.yaw, false);
   controls.onCameraReset = () => rig.reset();
 
-  const roadHeightAt = (x: number, z: number): number => heightAt(x, z);
+  const roadHeightAt = (x: number, z: number): number => roadNetwork.surfaceHeightAt(x, z);
   let elapsed = 0;
   let lastHudAt = 0;
   let districtTimer = 0;
   let districtName = 'Dhaka';
-  const missionLabel = '🏙️ Demo Street · 300m';
+  let prevSwimming = false;
+  const targetTmp = new THREE.Vector3();
 
   const step = (dt: number): void => {
     elapsed += dt;
@@ -213,6 +330,7 @@ async function main(): Promise<void> {
         const d = Math.hypot(foot.x - vehicle.pos.x, foot.z - vehicle.pos.z);
         if (d < 4.5) {
           onFoot = false;
+          controls.setVehicleButton('🚕');
           vehicle.yaw = foot.yaw;
           vehicle.speed = 0;
           footGroup.visible = false;
@@ -221,11 +339,12 @@ async function main(): Promise<void> {
         }
       } else {
         onFoot = true;
-        foot.x = vehicle.pos.x + Math.sin(vehicle.yaw) * 2.1;
-        foot.z = vehicle.pos.z + Math.cos(vehicle.yaw) * 2.1;
+        foot.x = vehicle.pos.x + Math.cos(vehicle.yaw) * 2.1;
+        foot.z = vehicle.pos.z - Math.sin(vehicle.yaw) * 2.1;
         foot.yaw = vehicle.yaw;
         foot.y = Math.max(heightAt(foot.x, foot.z), -0.6);
         footGroup.visible = true;
+        controls.setVehicleButton('🚶');
         rig.reset();
       }
     }
@@ -238,8 +357,32 @@ async function main(): Promise<void> {
       audio.setEngine(Math.abs(vehicle.speed) / 21, true);
     }
 
+    {
+      const hit = traffic.collidePlayer(
+        onFoot ? foot.x : vehicle.pos.x,
+        onFoot ? foot.z : vehicle.pos.z,
+        onFoot ? foot.yaw : vehicle.yaw,
+        onFoot ? 0.42 : 1.12,
+        onFoot ? 0 : 1.15,
+      );
+      if (hit) {
+        if (onFoot) {
+          foot.x += hit.nx * hit.penetration;
+          foot.z += hit.nz * hit.penetration;
+        } else {
+          vehicle.pos.x += hit.nx * hit.penetration;
+          vehicle.pos.z += hit.nz * hit.penetration;
+          vehicle.speed *= 0.35;
+        }
+        audio.crash();
+      }
+    }
     terrain.update(dt);
-    streetTraffic.update(dt);
+    traffic.update(dt, onFoot ? foot.x : vehicle.pos.x, onFoot ? foot.z : vehicle.pos.z);
+    pedestrians.update(dt, onFoot ? foot.x : vehicle.pos.x, onFoot ? foot.z : vehicle.pos.z);
+    missions.update(onFoot ? foot.x : vehicle.pos.x, onFoot ? foot.z : vehicle.pos.z, elapsed);
+    districtWorld.update(onFoot ? foot.x : vehicle.pos.x, onFoot ? foot.z : vehicle.pos.z);
+    rain.update(dt, onFoot ? foot.x : vehicle.pos.x, onFoot ? foot.y : vehicle.pos.y, onFoot ? foot.z : vehicle.pos.z);
     districtTimer += dt;
     if (districtTimer > 0.3) {
       districtTimer = 0;
@@ -260,8 +403,9 @@ async function main(): Promise<void> {
     const throttle = THREE.MathUtils.clamp(controls.state.throttle, -1, 1);
     const steer = THREE.MathUtils.clamp(controls.state.steer, -1, 1);
     foot.yaw -= steer * 2.2 * dt;
-    const groundH = heightAt(foot.x, foot.z);
-    foot.swimming = groundH < -0.5;
+    const groundH = roadHeightAt(foot.x, foot.z);
+    const riverD = riverDistanceAt(foot.x, foot.z);
+    foot.swimming = (riverD < 9 && groundH < 0.3) || groundH < -0.5;
     const sprinting = (controls.state.sprintToggle || controls.state.shiftHeld) && !foot.swimming;
     const fwdMax = foot.swimming ? 2.4 : sprinting ? 9.5 : 4.6;
     foot.speed = throttle > 0.05 ? throttle * fwdMax : throttle < -0.05 ? throttle * 2.0 : 0;
@@ -287,8 +431,10 @@ async function main(): Promise<void> {
       foot.x = THREE.MathUtils.clamp(foot.x, -1680, 1680);
       foot.z = THREE.MathUtils.clamp(foot.z, -1980, 1980);
     }
-    const groundNow = heightAt(foot.x, foot.z);
-    foot.y = foot.swimming ? -0.55 : Math.max(groundNow, -0.6);
+    const groundNow = roadHeightAt(foot.x, foot.z);
+    foot.y = foot.swimming ? (riverD < 20 ? -0.55 : -2.45) : Math.max(groundNow, -0.6);
+    if (foot.swimming && !prevSwimming) audio.splash();
+    prevSwimming = foot.swimming;
     foot.phase += Math.abs(foot.speed) * dt * 4.4;
 
     const bob = foot.swimming ? 0 : Math.abs(Math.sin(foot.phase)) * 0.07;
@@ -319,8 +465,8 @@ async function main(): Promise<void> {
         {
           speedKmh: onFoot ? Math.round(Math.abs(foot.speed) * 3.6) : vehicle.speedKmh,
           district: districtName,
-          mission: missionLabel,
-          money: 0,
+          mission: missions.text,
+          money: missions.money,
           onFoot,
           qualityLabel: quality.tier.toUpperCase(),
           timeLabel: atmosphere.timeOfDay.toUpperCase(),
@@ -329,9 +475,9 @@ async function main(): Promise<void> {
         },
         entX,
         entZ,
-        0,
-        0,
-        false,
+        missions.targetPos(targetTmp).x,
+        missions.targetPos(targetTmp).z,
+        missions.hasTarget,
       );
       panel.updateFps(loop.avgFrameMs);
     }

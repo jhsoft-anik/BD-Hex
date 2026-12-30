@@ -27,6 +27,9 @@ export class RoadBuilder {
   readonly group = new THREE.Group();
   readonly colliders: BoxCollider[] = [];
   private globeMat!: THREE.MeshStandardMaterial;
+  private poolMat: THREE.MeshBasicMaterial | null = null;
+  private roadMatRef: THREE.MeshStandardMaterial | null = null;
+  private wet = false;
 
   constructor(
     scene: THREE.Scene,
@@ -50,6 +53,7 @@ export class RoadBuilder {
         })();
     const roadGeo = new THREE.PlaneGeometry(ROAD_WIDTH, ROAD_LEN, 1, 30);
     roadGeo.rotateX(-Math.PI / 2);
+    this.roadMatRef = roadMat;
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
     roadMesh.position.y = BASE_Y + 0.03;
     roadMesh.receiveShadow = true;
@@ -88,6 +92,21 @@ export class RoadBuilder {
 
   setNightLights(on: boolean): void {
     this.globeMat.emissiveIntensity = on ? 2.4 : 0.22;
+    if (this.poolMat) this.poolMat.opacity = on ? 0.75 : 0;
+  }
+
+  /** Monsoon wet road: lower asphalt roughness + stronger env reflection. */
+  setWet(wet: boolean): void {
+    this.wet = wet;
+    if (this.roadMatRef) {
+      this.roadMatRef.roughness = wet ? 0.32 : 1;
+      this.roadMatRef.envMapIntensity = wet ? 1.5 : 0.35;
+      this.roadMatRef.color.set(wet ? '#9a9da2' : '#ffffff');
+    }
+  }
+
+  isWet(): boolean {
+    return this.wet;
   }
 
   private contactInstances(
@@ -190,6 +209,40 @@ export class RoadBuilder {
     poles.castShadow = true;
     this.group.add(poles, arms, globes);
     this.contactInstances(contacts, contactTex);
+    this.buildLightPools(spots);
+  }
+
+  private buildLightPools(spots: Array<{ x: number; z: number }>): void {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(255,200,120,0.9)');
+    grad.addColorStop(1, 'rgba(255,200,120,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(c);
+    this.poolMat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const geo = new THREE.PlaneGeometry(7, 7);
+    geo.rotateX(-Math.PI / 2);
+    const mesh = new THREE.InstancedMesh(geo, this.poolMat, spots.length);
+    const m4 = new THREE.Matrix4();
+    spots.forEach((s, idx) => {
+      const towardRoad = s.x < 0 ? 1.4 : -1.4;
+      m4.makeTranslation(s.x + towardRoad, BASE_Y + 0.07, s.z);
+      mesh.setMatrixAt(idx, m4);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.renderOrder = 2;
+    mesh.name = 'streetlight-pools';
+    this.group.add(mesh);
   }
 
   private buildPowerPoles(factory: ProceduralPbrFactory, contactTex: THREE.Texture): void {

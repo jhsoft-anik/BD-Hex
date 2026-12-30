@@ -81,7 +81,7 @@ export class Engine {
         }
       });
     }
-    if (settings.fxaa && !this.post) {
+    if ((settings.fxaa || settings.bloom) && !this.post) {
       this.post = new PostPipeline(this.renderer, this.scene, this.camera);
       this.post.setSize(this.width, this.height, this.pixelRatio);
     }
@@ -94,7 +94,7 @@ export class Engine {
   }
 
   render(): void {
-    if (this.post && this.settings.fxaa) {
+    if (this.post && (this.settings.fxaa || this.settings.bloom)) {
       this.post.render();
     } else {
       this.renderer.render(this.scene, this.camera);

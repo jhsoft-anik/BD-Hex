@@ -26,6 +26,11 @@ const STRINGS: Record<Locale, Record<string, string>> = {
     soundOn: 'শব্দ চালু',
     timeOfDay: 'সময়',
     minimapTitle: 'মিনিম্যাপ',
+    districtJump: 'জেলায় যাও',
+    chooseDistrict: 'জেলা বাছুন',
+    monsoon: 'বৃষ্টি (Monsoon)',
+    fog: 'কুয়াশা',
+    exposure: 'এক্সপোজার',
   },
   en: {
     title: 'BD Hex — Bangladesh',
@@ -46,6 +51,11 @@ const STRINGS: Record<Locale, Record<string, string>> = {
     soundOn: 'Sound on',
     timeOfDay: 'Time',
     minimapTitle: 'Minimap',
+    districtJump: 'Go to District',
+    chooseDistrict: 'Choose district',
+    monsoon: 'Monsoon rain',
+    fog: 'Fog',
+    exposure: 'Exposure',
   },
 };
 

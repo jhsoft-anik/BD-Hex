@@ -125,6 +125,7 @@ export class PlayerVehicle {
     let x = this.pos.x;
     let z = this.pos.z;
     for (const c of colliders) {
+      if (x < c.minX - radius || x > c.maxX + radius || z < c.minZ - radius || z > c.maxZ + radius) continue;
       const cx = THREE.MathUtils.clamp(x, c.minX, c.maxX);
       const cz = THREE.MathUtils.clamp(z, c.minZ, c.maxZ);
       const dx = x - cx;

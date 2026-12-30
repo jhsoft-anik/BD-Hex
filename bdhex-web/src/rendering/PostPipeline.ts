@@ -4,17 +4,19 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { QualitySettings } from '../core/QualityManager';
 
 /**
- * Optional post chain (FXAA only, after OutputPass tone mapping).
- * Enabled on Medium/High presets; Low renders direct — the scene must
- * read well with post off (pack rule). No bloom this phase: it is a
- * measured-cost addition, not a default.
+ * Optional post chain: Render -> selective Bloom (threshold >= 1.0, so
+ * only sun glints / emissive highlights bloom) -> OutputPass (ACES) ->
+ * FXAA. Enabled ONLY on the High preset; Low/Medium bypass entirely
+ * for maximum mobile FPS. The scene must read well with post off.
  */
 export class PostPipeline {
   private composer: EffectComposer;
   private fxaaPass: ShaderPass;
+  private bloomPass: UnrealBloomPass;
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -23,6 +25,8 @@ export class PostPipeline {
   ) {
     this.composer = new EffectComposer(renderer);
     this.composer.addPass(new RenderPass(scene, camera));
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.32, 0.45, 1.0);
+    this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
     this.fxaaPass = new ShaderPass(FXAAShader);
     this.composer.addPass(this.fxaaPass);
@@ -37,6 +41,7 @@ export class PostPipeline {
 
   applySettings(settings: QualitySettings): void {
     this.fxaaPass.enabled = settings.fxaa;
+    this.bloomPass.enabled = settings.bloom;
   }
 
   render(): void {

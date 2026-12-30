@@ -5,6 +5,7 @@ export interface PbrSet {
   map: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
+  emissiveMap?: THREE.CanvasTexture;
 }
 
 /**
@@ -323,6 +324,9 @@ export class ProceduralPbrFactory {
     const [c, ctx] = this.canvas();
     const [rc, rctx] = this.canvas();
     const [bc, bctx] = this.canvas();
+    const [ec, ectx] = this.canvas();
+    ectx.fillStyle = '#000000';
+    ectx.fillRect(0, 0, S, S);
     ctx.fillStyle = opts.base;
     ctx.fillRect(0, 0, S, S);
     rctx.fillStyle = 'rgb(205,205,205)';
@@ -388,6 +392,10 @@ export class ProceduralPbrFactory {
         }
         ctx.fillStyle = glass;
         ctx.fillRect(x0, y0, ww, wh);
+        if (lit) {
+          ectx.fillStyle = '#ffb45e';
+          ectx.fillRect(x0, y0, ww, wh);
+        }
         // Sky reflection streak.
         ctx.fillStyle = 'rgba(255,255,255,0.16)';
         ctx.beginPath();
@@ -426,6 +434,8 @@ export class ProceduralPbrFactory {
     ctx.fillText(opts.signText, S / 2, groundTop + 19);
     rctx.fillStyle = 'rgb(140,140,140)';
     rctx.fillRect(0, groundTop, S, 36);
+    ectx.fillStyle = '#8a6a3a';
+    ectx.fillRect(0, groundTop, S, 36);
     const shopY = groundTop + 36;
     const shopH = S - shopY;
     const segs = 3;
@@ -447,6 +457,8 @@ export class ProceduralPbrFactory {
       ctx.fill();
       rctx.fillStyle = 'rgb(70,70,70)';
       rctx.fillRect(x0, shopY + 4, w, shopH - 8);
+      ectx.fillStyle = 'rgba(255,190,110,0.55)';
+      ectx.fillRect(x0, shopY + 4, w, shopH - 8);
       bctx.fillStyle = 'rgb(80,80,80)';
       bctx.fillRect(x0, shopY + 4, w, shopH - 8);
     }
@@ -457,7 +469,78 @@ export class ProceduralPbrFactory {
     ctx.fillStyle = boot;
     ctx.fillRect(0, S - 26, S, 26);
 
-    return this.finish(c, rc, bc, 1);
+    const set = this.finish(c, rc, bc, 1);
+    set.emissiveMap = this.texture(ec, true, 1);
+    return set;
+  }
+
+  /**
+   * Tangent-space water normal map generated from layered value noise
+   * (Sobel). Tileable by wrapping the noise lattice. Used twice with
+   * opposite scroll directions for dual-flow river surface detail.
+   */
+  makeWaterNormalTexture(size = 256): THREE.CanvasTexture {
+    const rng = mulberry32(1212);
+    const grid = (n: number): Float32Array => {
+      const g = new Float32Array(n * n);
+      for (let i = 0; i < n * n; i++) g[i] = rng();
+      return g;
+    };
+    const sample = (g: Float32Array, n: number, fx: number, fy: number): number => {
+      const x0 = Math.floor(fx) % n;
+      const y0 = Math.floor(fy) % n;
+      const x1 = (x0 + 1) % n;
+      const y1 = (y0 + 1) % n;
+      const tx = fx - Math.floor(fx);
+      const ty = fy - Math.floor(fy);
+      const a = g[y0 * n + x0];
+      const b = g[y0 * n + x1];
+      const c2 = g[y1 * n + x0];
+      const d = g[y1 * n + x1];
+      return a + (b - a) * tx + (c2 - a) * ty + (a - b - c2 + d) * tx * ty;
+    };
+    const heights = new Float32Array(size * size);
+    const waves: Array<[number, number]> = [
+      [4, 1.0],
+      [8, 0.55],
+      [16, 0.3],
+      [32, 0.16],
+    ];
+    const grids = waves.map(([n]) => grid(n));
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        let h = 0;
+        waves.forEach(([n, amp], wi) => {
+          h += sample(grids[wi], n, (x / size) * n, (y / size) * n) * amp;
+        });
+        heights[y * size + x] = h;
+      }
+    }
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const ctx = c.getContext('2d');
+    if (!ctx) throw new Error('2D canvas unavailable');
+    const img = ctx.createImageData(size, size);
+    const strength = 2.2;
+    const at = (x: number, y: number): number =>
+      heights[((y + size) % size) * size + ((x + size) % size)];
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = (at(x + 1, y) - at(x - 1, y)) * strength;
+        const dy = (at(x, y + 1) - at(x, y - 1)) * strength;
+        const inv = 1 / Math.hypot(dx, dy, 1);
+        const idx = (y * size + x) * 4;
+        img.data[idx] = Math.round(((-dx * inv * 0.5 + 0.5) * 255));
+        img.data[idx + 1] = Math.round(((-dy * inv * 0.5 + 0.5) * 255));
+        img.data[idx + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 4;
+    return t;
   }
 
   makeBrick(repeat = 1): PbrSet {

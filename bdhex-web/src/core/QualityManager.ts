@@ -4,12 +4,15 @@ export interface QualitySettings {
   maxDpr: number;
   shadowMapSize: number;
   fxaa: boolean;
+  bloom: boolean;
 }
 
 export const QUALITY_PRESETS: Record<QualityTier, QualitySettings> = {
-  low: { maxDpr: 1.0, shadowMapSize: 1024, fxaa: false },
-  medium: { maxDpr: 1.25, shadowMapSize: 1024, fxaa: true },
-  high: { maxDpr: 1.5, shadowMapSize: 2048, fxaa: true },
+  low: { maxDpr: 1.0, shadowMapSize: 1024, fxaa: false, bloom: false },
+  // Post chain (FXAA+bloom) is High-only per Phase 4: Medium renders
+  // direct for maximum mobile FPS, High pays for measured polish.
+  medium: { maxDpr: 1.25, shadowMapSize: 1024, fxaa: false, bloom: false },
+  high: { maxDpr: 1.5, shadowMapSize: 2048, fxaa: true, bloom: true },
 };
 
 const ORDER: QualityTier[] = ['low', 'medium', 'high'];
@@ -24,6 +27,7 @@ export class QualityManager {
   tier: QualityTier;
   onChange: ((tier: QualityTier, settings: QualitySettings) => void) | null = null;
   private cooldownUntilMs = 0;
+  private belowSinceMs: number | null = null;
 
   constructor() {
     this.tier = QualityManager.autoTier();
@@ -54,12 +58,23 @@ export class QualityManager {
     return next;
   }
 
-  /** Downgrade one tier if the rolling frame time stays above budget. */
+  /**
+   * Auto-quality monitor: steps DPR/shadow tier down only when average
+   * FPS stays below 25 (frame > 40 ms) continuously for 3 seconds.
+   * Cooldown after any change prevents oscillation.
+   */
   evaluate(avgFrameMs: number): void {
     const now = performance.now();
+    const below = avgFrameMs > 40;
+    if (!below) {
+      this.belowSinceMs = null;
+      return;
+    }
+    if (this.belowSinceMs === null) this.belowSinceMs = now;
     if (now < this.cooldownUntilMs) return;
-    if (avgFrameMs > 36 && this.tier !== 'low') {
+    if (now - this.belowSinceMs >= 3000 && this.tier !== 'low') {
       const lower = ORDER[ORDER.indexOf(this.tier) - 1];
+      this.belowSinceMs = null;
       this.setTier(lower);
     }
   }

@@ -77,3 +77,60 @@ but are not booted in Phase 1.
 - Terrain still uses the full Bangladesh heightfield under the slice;
   highway ribbons/traffic graph are not ported yet.
 - Facade windows are texture relief (bump), not real recessed geometry.
+
+## Phase 3+4 (2026-12-30): full world port + cinematic polish + Android pipeline
+
+### Ported legacy rules (source -> TS)
+- GeoMap: PER_DEG 650, centre 23.6/90.35, 64 districts (generated
+  districtData.ts from GeoMap.kt), 7 rivers, border polygon (45 pts),
+  elevation bumps + ripple (geo.ts elevationAt).
+- TerrainBuilder: river carve (rd<22 toward 0.35, web-shifted −2.2 so
+  water y=0), city plateau (300-450 m smoothstep), outside sea −2.2,
+  vertex shore colours (sand→land blend rd 7..18, river bed), slope
+  shading implicit via normals. Grid-bilinear 25 m sampling replaced
+  by analytic heightAt() (single source; ±ripple-scale differences).
+- RoadNetwork: Prim MST (root Dhaka idx 0) + NN extras, ACROSS
+  [-4.5,-1.9,0,1.9,4.5] max-height+0.3, bridge lift rd<26 (deck
+  max+1.0, ramps 0.65/0.30), 1 smoothing pass, visibility skips
+  (city 280 m / towns 60 m), bridge pillars every 3rd sample.
+  Palette replaced by asphalt/concrete PBR textures (Phase-4 rule).
+- TrafficSystem: 27 highway + 6 city agents (counts/speeds/radii
+  exact), left-hand lane −2.3·dirSign, queue gaps 7.5/6.5 clamp,
+  dodge/slow reactions, capsule collision test, city signal stop
+  (NS != green, stopZ −6.5·dirZ, ease /9, hard clamp), ships
+  Meghna 3.0/ph0.25 + Karnaphuli 2.2/ph0.6 (web y=−0.45 waterline).
+- PedestrianSystem: 22 walkers (seed 1234), 1.3-1.9 m/s, lanes ±5.4,
+  ping-pong ±188, phase rate 4.4, bob 0.05. Uses light person*.glb.
+- MissionSystem: rescue every 3rd (missionsDone%3==2), pickup offsets
+  (+10/+16 district, +8/+8 river), dest gate 400..1800 m/40 tries,
+  rewards max(150,80+1.2d) / max(250,80+1.8d), completion <22 m,
+  localStorage bdhex-web-save (money/missions).
+- SignalClock: 14 s cycle, green <5.9, amber <7.0, EW offset 7.
+- MainActivity/GameRenderer: touch steer/throttle, horn, enter/exit
+  (exit left 2.1 m, enter <4.5 m + yaw inherit), sprint/jump/swim
+  rules (swim 2.4 / sprint 9.5 / walk 4.6, jump vy 7.2 g22), camera
+  drag (0.0045/0.035, clamp −2..9), district teleport (exact geo
+  coords, yaw 0, camera snap, mode unchanged), start menu with
+  character variants, minimap whole-world with rivers.
+- CityScene: avenue pitch concept kept for the demo street; GLB
+  building plots replaced by cohesive procedural facades (Phase 2
+  rule) with the same district-town/village placement rolls.
+
+### Gaps left for manual assets / later phases
+- Photo PBR textures + HDRI: drop into texturess/<name>/ (see
+  ASSETS_README.md); procedural sets remain until then.
+- District building variety beyond procedural facades; interiors.
+- Highway streetlights (only demo street has lights/pools).
+- Mission destination fallback = farthest among tried candidates
+  (Kotlin: farthest overall when no in-range candidate in 40 tries).
+- Terrain analytic height vs legacy 25 m bilinear grid (visual only).
+
+### Phase 4 verified locally
+- tsc strict PASS, vite build PASS (see run log). Post chain is
+  High-only (FXAA + bloom threshold 1.0); auto-quality steps down
+  after <25 FPS sustained 3 s. Monsoon wet-road + rain disabled on Low.
+- Android project generated + committed (bdhex-web/android/):
+  landscape, hardwareAccelerated, edge-to-edge immersive +
+  cutout-always, Kotlin launcher icons/adaptive icon copied.
+  CI workflow renamed to build-threejs-apk.yml (version offset 20020,
+  0.3.x tags) — see Actions run for this commit as build evidence.

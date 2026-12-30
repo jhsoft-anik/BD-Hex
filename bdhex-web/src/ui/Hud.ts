@@ -1,4 +1,4 @@
-import { BORDER_LONLAT, DISTRICTS } from '../world/districtData';
+import { BORDER_LONLAT, DISTRICTS, RIVERS } from '../world/districtData';
 import { latToWorldZ, lonToWorldX, worldXToLon, worldZToLat } from '../world/geo';
 import { type Locale, DEFAULT_LOCALE, t } from './i18n';
 import './styles.css';
@@ -22,6 +22,7 @@ export interface HudState {
  * mission target and player arrow.
  */
 export class Hud {
+  onDistrictJump: ((districtName: string) => void) | null = null;
   onQualityCycle: (() => void) | null = null;
   onTimeCycle: (() => void) | null = null;
   onSoundToggle: (() => void) | null = null;
@@ -52,6 +53,10 @@ export class Hud {
       <div class="hud-row">📍 <span id="hud-district">Dhaka</span></div>
       <div class="hud-row">💰 <span id="hud-money">৳0</span> <span id="hud-onfoot"></span></div>
       <div class="hud-mission" id="hud-mission">…</div>
+      <div class="hud-jump">
+        <select id="hud-jela-select" aria-label="${t('chooseDistrict', locale)}"></select>
+        <button type="button" class="hud-chip" id="hud-jela-go">${t('districtJump', locale)}</button>
+      </div>
       <div class="hud-buttons">
         <button type="button" class="hud-chip" id="hud-quality">${t('quality', locale)}: —</button>
         <button type="button" class="hud-chip" id="hud-time">${t('timeOfDay', locale)}: —</button>
@@ -81,6 +86,16 @@ export class Hud {
     this.timeEl = q('hud-time') as HTMLButtonElement;
     this.soundEl = q('hud-sound') as HTMLButtonElement;
     this.mapCtx = (document.getElementById('minimap') as HTMLCanvasElement | null)?.getContext('2d') ?? null;
+
+    const jelaSelect = document.getElementById('hud-jela-select') as HTMLSelectElement;
+    for (const d of DISTRICTS) {
+      const opt = document.createElement('option');
+      opt.value = d.name;
+      opt.textContent = d.name;
+      jelaSelect.appendChild(opt);
+    }
+    const jelaGo = document.getElementById('hud-jela-go') as HTMLButtonElement;
+    jelaGo.addEventListener('click', () => this.onDistrictJump?.(jelaSelect.value));
 
     this.qualityEl.addEventListener('click', () => this.onQualityCycle?.());
     this.timeEl.addEventListener('click', () => this.onTimeCycle?.());
@@ -141,6 +156,18 @@ export class Hud {
     ctx.closePath();
     ctx.fill();
 
+    // Rivers (legacy stroke #6EC3FF).
+    ctx.strokeStyle = '#6ec3ff';
+    ctx.lineWidth = 1.6;
+    for (const river of RIVERS) {
+      ctx.beginPath();
+      river.points.forEach(([lat, lon], i) => {
+        if (i === 0) ctx.moveTo(mx(lon), my(lat));
+        else ctx.lineTo(mx(lon), my(lat));
+      });
+      ctx.stroke();
+    }
+
     // District pins.
     ctx.fillStyle = 'rgba(255,255,255,0.65)';
     for (const d of DISTRICTS) {
@@ -154,7 +181,7 @@ export class Hud {
 
     if (hasTarget) {
       const [X, Y] = toMap(tx, tz);
-      ctx.fillStyle = '#ff9a1f';
+      ctx.fillStyle = '#ff5252';
       ctx.beginPath();
       ctx.arc(X, Y, 4, 0, Math.PI * 2);
       ctx.fill();

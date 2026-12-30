@@ -41,12 +41,39 @@ body {
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + 12px);
   left: calc(env(safe-area-inset-left, 0px) + 12px);
-  background: rgba(11, 29, 38, 0.82);
-  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(16, 38, 52, 0.62), rgba(11, 29, 38, 0.48));
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 16px;
   padding: 10px 14px;
   max-width: min(78vw, 340px);
   pointer-events: auto;
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(14px) saturate(1.35);
+  -webkit-backdrop-filter: blur(14px) saturate(1.35);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+}
+
+.hud-jump {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.hud-jump select {
+  flex: 1;
+  min-width: 0;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 10px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 7px;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.hud-jump select option {
+  color: #0b1d26;
 }
 
 .hud-title {

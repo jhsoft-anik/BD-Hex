@@ -7,6 +7,7 @@ export interface DebugCallbacks {
   onQuality: (tier: QualityTier) => void;
   onFogDensity: (density: number) => void;
   onExposure: (value: number) => void;
+  onMonsoon: (on: boolean) => void;
 }
 
 const TIME_LABELS: Record<TimeOfDay, string> = {
@@ -44,11 +45,12 @@ export class DebugPanel {
         <div class="debug-row"><span>${t('quality')}</span>
           <span class="debug-seg" id="dbg-quality"></span>
         </div>
-        <label class="debug-slider">Fog
+        <label class="debug-slider"><input id="dbg-monsoon" type="checkbox" /> ${t('monsoon')}</label>
+        <label class="debug-slider">${t('fog')}
           <input id="dbg-fog" type="range" min="0" max="0.004" step="0.0001" value="0.0013" />
           <span id="dbg-fog-val"></span>
         </label>
-        <label class="debug-slider">Exposure
+        <label class="debug-slider">${t('exposure')}
           <input id="dbg-exp" type="range" min="0.2" max="2" step="0.02" value="0.62" />
           <span id="dbg-exp-val"></span>
         </label>
@@ -93,6 +95,8 @@ export class DebugPanel {
       });
     }
 
+    const monsoonBox = this.root.querySelector('#dbg-monsoon') as HTMLInputElement;
+    monsoonBox.addEventListener('change', () => this.cb.onMonsoon(monsoonBox.checked));
     this.fogSlider = this.root.querySelector('#dbg-fog') as HTMLInputElement;
     this.expSlider = this.root.querySelector('#dbg-exp') as HTMLInputElement;
     this.fpsEl = this.root.querySelector('#dbg-fps') as HTMLElement;
@@ -138,6 +142,11 @@ export class DebugPanel {
   setExposure(v: number): void {
     this.expSlider.value = String(v);
     this.expSlider.dispatchEvent(new Event('input'));
+  }
+
+  setMonsoon(on: boolean): void {
+    const box = this.root.querySelector('#dbg-monsoon') as HTMLInputElement | null;
+    if (box) box.checked = on;
   }
 
   updateFps(avgFrameMs: number): void {

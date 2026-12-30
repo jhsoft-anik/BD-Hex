@@ -35,6 +35,7 @@ const BASES = ['#cbb99b', '#d3c3a5', '#b98d6f', '#c9b8a3', '#a98a76', '#bf9b7a']
 export class DemoStreet {
   readonly group = new THREE.Group();
   readonly colliders: BoxCollider[] = [];
+  private readonly facadeMats: THREE.MeshStandardMaterial[] = [];
 
   constructor(scene: THREE.Scene, factory: ProceduralPbrFactory) {
     const rng = mulberry32(4242);
@@ -80,10 +81,14 @@ export class DemoStreet {
           roughnessMap: set.roughnessMap,
           bumpMap: set.bumpMap,
           bumpScale: 0.9,
+          emissiveMap: set.emissiveMap,
+          emissive: new THREE.Color('#ffcf9a'),
+          emissiveIntensity: 0,
           roughness: 1,
           metalness: 0.06,
           envMapIntensity: 0.9,
         });
+        this.facadeMats.push(mat);
         facadeCache.set(key, mat);
       }
       return mat;
@@ -239,5 +244,10 @@ export class DemoStreet {
     fillInstanced(railGeo, trimMat, railMats, false);
 
     scene.add(this.group);
+  }
+
+  /** Night: lit windows + shopfronts glow via facade emissive maps. */
+  setNightGlow(on: boolean): void {
+    for (const m of this.facadeMats) m.emissiveIntensity = on ? 1.6 : 0;
   }
 }

@@ -57,7 +57,7 @@ export class AudioManager {
 
   private engineSampleGain: GainNode | null = null;
 
-  private playSample(name: string, gain = 0.5, rate = 1): boolean {
+  playSample(name: string, gain = 0.5, rate = 1): boolean {
     if (!this.ctx || !this.master) return false;
     const buf = this.samples.get(name);
     if (!buf) return false;
@@ -152,6 +152,11 @@ export class AudioManager {
     if (this.playSample('cash', 0.6)) return;
     this.blip(880, 880, 0.09, 0.14, 'sine');
     this.blip(1318, 1318, 0.16, 0.14, 'sine', 0.09);
+  }
+
+  splash(): void {
+    if (this.playSample('splash', 0.7)) return;
+    this.blip(300, 90, 0.22, 0.12, 'sine');
   }
 
   pickup(): void {

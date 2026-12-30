@@ -154,7 +154,7 @@ export class MobileControls {
         this.state.jumpQueued = true;
         ev.preventDefault();
       }
-      if (ev.code === 'KeyF') this.state.vehicleToggleQueued = true;
+      if (ev.code === 'KeyF' || ev.code === 'KeyE') this.state.vehicleToggleQueued = true;
       if (ev.code === 'KeyH') this.state.hornQueued = true;
     });
     window.addEventListener('keyup', (ev) => {
@@ -187,6 +187,11 @@ export class MobileControls {
     this.state.camDragDX = 0;
     this.state.camDragDY = 0;
     return d;
+  }
+
+  setVehicleButton(icon: string): void {
+    const btn = this.root.querySelector('.tc-vehicle');
+    if (btn) btn.textContent = icon;
   }
 
   setVisible(v: boolean): void {

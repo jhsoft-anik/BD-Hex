@@ -1,4 +1,4 @@
-name: Build BD Hex Web APK (Capacitor)
+name: Build BD Hex Web APK (Three.js + Capacitor)
 
 # Web port of BD Hex: build bdhex-web/ with Vite, wrap with Capacitor,
 # assemble a signed debug APK. Triggered only by bdhex-web changes so
@@ -11,14 +11,14 @@ on:
       - feat/threejs-pbr
     paths:
       - 'bdhex-web/**'
-      - '.github/workflows/build-web-apk.yml'
+      - '.github/workflows/build-threejs-apk.yml'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-web-apk-${{ github.ref }}
+  group: build-threejs-apk-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -97,9 +97,9 @@ jobs:
 
       - name: Generate version & patch signing/version
         run: |
-          # Offset 20000 keeps web APKs ahead of legacy Kotlin 10000+run_number codes.
-          VERSION_CODE="$((20000 + ${{ github.run_number }}))"
-          VERSION_NAME="0.2.${{ github.run_number }}"
+          # Offset 20020: new workflow run_number restarts at 1, so keep codes ahead of the previous build-web-apk series (20000+5) and legacy Kotlin (10000+run).
+          VERSION_CODE="$((20020 + ${{ github.run_number }}))"
+          VERSION_NAME="0.3.${{ github.run_number }}"
           TAG_NAME="v${VERSION_NAME}-web"
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
