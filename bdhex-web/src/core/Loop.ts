@@ -8,6 +8,7 @@ export class Loop {
   private lastMs = 0;
   private acc = 0;
   private fpsCbAtMs = 0;
+  private watchdog: ReturnType<typeof setInterval> | null = null;
   avgFrameMs = 16.7;
   onFps: ((avgMs: number) => void) | null = null;
 
@@ -41,10 +42,22 @@ export class Loop {
       this.render(this.acc / this.fixedDt);
     };
     this.raf = requestAnimationFrame(tick);
+    // Watchdog fallback: some Android WebViews / backgrounded tabs
+    // stop delivering requestAnimationFrame entirely, which would
+    // freeze simulation + camera. If no tick lands for 300 ms, drive
+    // ticks manually from an interval (dt is clamped, so a resumed
+    // rAF chain cannot spiral).
+    this.watchdog = setInterval(() => {
+      if (performance.now() - this.lastMs > 300) tick(performance.now());
+    }, 100);
   }
 
   stop(): void {
     cancelAnimationFrame(this.raf);
     this.raf = 0;
+    if (this.watchdog) {
+      clearInterval(this.watchdog);
+      this.watchdog = null;
+    }
   }
 }

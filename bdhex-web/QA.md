@@ -134,3 +134,46 @@ but are not booted in Phase 1.
   cutout-always, Kotlin launcher icons/adaptive icon copied.
   CI workflow renamed to build-threejs-apk.yml (version offset 20020,
   0.3.x tags) — see Actions run for this commit as build evidence.
+
+## Phase 5A (2026-12-30): terrain LOD rings, splatting, water, grass
+
+- geo.ts: ridged-FBM detail (4 octaves, ~420m/130m wavelengths,
+  amplitude mask*(ridge-0.45)*7 + fine *1.6) masked ONLY to hill
+  bumps (Chittagong/Sylhet/foothills). Visual approximation noted in
+  code — not hydraulic erosion. Plains/cities unchanged (mask 0).
+- TerrainSystem: LOD0 central heightfield (32.6k tris) + LOD1 far
+  underlay 16km (6.3k tris, -0.8m, same analytic heights + shared
+  splat material) so no horizon cutoff; far water disc to 16km.
+- Splatting (onBeforeCompile): shore mud (alt<1.1m flat), rock
+  (slope>0.20-0.42, alt>17-30m), urban soil (Dhaka r<480m), per-cell
+  hash anti-tiling breakup. Textures: ProceduralPbrFactory
+  makeMudMap/makeRockMap (+ file overrides still win for base map).
+- Water: 4400m near plane (96x96) vertex-depth alpha shoreline,
+  vertex wave displacement (3 sine sum), dual counter-scroll
+  normal+bump, clearcoat Fresnel + PMREM env. Tuning API
+  setWaterTuning({waveHeight .07, speed 1, scale 1, clarity .65});
+  Low preset drops normal/bump/displacement/clearcoat.
+- GrassSystem: 5-blade tapered clusters (15 tris), wind sway shader,
+  5m snap-grid ring re-scatter, slope/river/road-corridor rejection,
+  edge fade. Budgets: Low 0, Medium 300 clusters (~1,500 blades,
+  r=20m), High 800 clusters (~4,000 blades, r=28m). 1 draw call.
+- Loop watchdog: manual tick fallback if rAF stalls >300ms (some
+  WebViews pause rAF; previously froze camera/sim in browser test).
+- Quality: touch devices now start at Medium (High DPR1.5+bloom
+  first-frame GPU timeout observed); WebGL context-loss auto-restore.
+
+### Estimated cost per tier (added over Phase 4 baseline ~300 calls)
+| Tier | Added draws | Added tris | Grass |
+| Low | +2 (far terrain/water) | ~25k | 0 |
+| Medium | +3 | ~29k | 300 clusters / 4.5k tris |
+| High | +3 | ~37k | 800 clusters / 12k tris |
+
+### Verification status
+- tsc strict PASS, vite build PASS.
+- Browser runtime: scene rendered (303 calls measured) but the test
+  browser's software GPU process died (CONTEXT_LOST) under the old
+  High-first-frame; GPU stayed down across tabs. Visual confirmation
+  of splat/water/grass deferred to device APK run — do not treat the
+  browser crash as a phone result (real GPU + Medium start + context
+  restore mitigate). Loop watchdog verified live (camera followed
+  teleport after rAF stall).

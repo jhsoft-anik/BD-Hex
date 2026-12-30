@@ -41,6 +41,11 @@ export class QualityManager {
     const cores = navigator.hardwareConcurrency ?? 4;
     const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
     if (cores <= 4 || mem <= 3) return 'low';
+    // Touch devices (phones/tablets in WebView) start at Medium: the
+    // High preset's DPR 1.5 + bloom can timeout the GPU process on
+    // the first frame before auto-downgrade reacts. Users can raise it.
+    const isTouch = navigator.maxTouchPoints > 0 || 'ontouchstart' in window;
+    if (isTouch) return 'medium';
     if (cores >= 8 && mem >= 8) return 'high';
     return 'medium';
   }

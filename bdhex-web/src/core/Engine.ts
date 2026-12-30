@@ -42,6 +42,13 @@ export class Engine {
     this.scene.environmentIntensity = 0.5;
     pmrem.dispose();
 
+    // GPU process timeouts (weak/mobile GPUs) lose the context; allow
+    // restore instead of staying permanently black.
+    this.renderer.domElement.addEventListener('webglcontextlost', (ev) => {
+      ev.preventDefault();
+      console.warn('[Engine] WebGL context lost — restoring…');
+      setTimeout(() => this.renderer.forceContextRestore(), 600);
+    });
     this.settings = quality.settings;
     container.appendChild(this.renderer.domElement);
     this.renderer.domElement.className = 'gl-canvas';

@@ -617,6 +617,36 @@ export class ProceduralPbrFactory {
     return t;
   }
 
+  /** Wet mud / riverbank soil colour map for terrain splatting. */
+  makeMudMap(): THREE.CanvasTexture {
+    const rng = mulberry32(60606);
+    const [c, ctx] = this.canvas();
+    ctx.fillStyle = '#6d5b40';
+    ctx.fillRect(0, 0, this.size, this.size);
+    this.speckle(ctx, rng, 240, ['#7d6a4c', '#5e4e36', '#877556'], 10, 44, 0.4);
+    this.speckle(ctx, rng, 4200, ['#54452f', '#7a6545', '#66553a'], 0.7, 2.6, 0.8);
+    this.cracks(ctx, rng, 6, '#4a3d2a');
+    const t = this.texture(c, true, 1);
+    return t;
+  }
+
+  /** Exposed hillside rock colour map (stratified grey-brown) for splatting. */
+  makeRockMap(): THREE.CanvasTexture {
+    const rng = mulberry32(70707);
+    const [c, ctx] = this.canvas();
+    ctx.fillStyle = '#7e7a72';
+    ctx.fillRect(0, 0, this.size, this.size);
+    // Horizontal strata bands.
+    for (let y = 0; y < this.size; y += 18 + Math.floor(rng() * 26)) {
+      ctx.fillStyle = rng() < 0.5 ? 'rgba(60,56,50,0.18)' : 'rgba(150,144,134,0.16)';
+      ctx.fillRect(0, y, this.size, 5 + rng() * 10);
+    }
+    this.speckle(ctx, rng, 3600, ['#6b675f', '#8d8880', '#5d5952', '#97928a'], 0.7, 2.8, 0.75);
+    this.cracks(ctx, rng, 12, '#3d3a35');
+    const t = this.texture(c, true, 1);
+    return t;
+  }
+
   /** Soft radial black gradient for contact-shadow ground planes. */
   makeContactShadowTexture(): THREE.CanvasTexture {
     const c = document.createElement('canvas');

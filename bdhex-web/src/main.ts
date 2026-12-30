@@ -20,6 +20,7 @@ import { DemoStreet } from './world/DemoStreet';
 import { DISTRICTS } from './world/districtData';
 import { heightAt, latToWorldZ, lonToWorldX, nearestDistrict, riverDistanceAt } from './world/geo';
 import { RoadBuilder } from './world/RoadBuilder';
+import { GrassSystem } from './world/GrassSystem';
 import { TerrainSystem } from './world/TerrainSystem';
 import { DebugPanel } from './ui/DebugPanel';
 import { Hud } from './ui/Hud';
@@ -90,6 +91,7 @@ async function main(): Promise<void> {
   const sidewalkSet = await assets.loadPbrSet('concrete');
   const groundSet = await assets.loadPbrSet('grass');
   const terrain = new TerrainSystem(scene, factory, groundSet);
+  const grass = new GrassSystem(scene);
   const roads = new RoadBuilder(scene, factory, contactTex, {
     asphalt: asphaltSet,
     sidewalk: sidewalkSet,
@@ -380,6 +382,7 @@ async function main(): Promise<void> {
       }
     }
     terrain.update(dt);
+    grass.update(dt, onFoot ? foot.x : vehicle.pos.x, onFoot ? foot.z : vehicle.pos.z);
     traffic.update(dt, onFoot ? foot.x : vehicle.pos.x, onFoot ? foot.z : vehicle.pos.z);
     pedestrians.update(dt, onFoot ? foot.x : vehicle.pos.x, onFoot ? foot.z : vehicle.pos.z);
     missions.update(onFoot ? foot.x : vehicle.pos.x, onFoot ? foot.z : vehicle.pos.z, elapsed);
@@ -463,6 +466,8 @@ async function main(): Promise<void> {
       lastHudAt = now;
       quality.evaluate(loop.avgFrameMs);
       lighting.applySettings(quality.settings);
+      terrain.setWaterQuality(quality.tier);
+      grass.setQuality(quality.tier);
       hud.update(
         {
           speedKmh: onFoot ? Math.round(Math.abs(foot.speed) * 3.6) : vehicle.speedKmh,
@@ -487,6 +492,10 @@ async function main(): Promise<void> {
   loop.onFps = (avgMs) => quality.evaluate(avgMs);
   loop.start();
 
+  window.addEventListener('error', (e) => {
+    console.error('[BDHex step error]', e.message, e.error?.stack ?? '');
+  });
+
   // Debug/QA hook (read-only inspection via console/eval).
   (window as unknown as Record<string, unknown>)['__bdhex'] = {
     scene,
@@ -495,6 +504,16 @@ async function main(): Promise<void> {
     vehicle,
     atmosphere,
     lighting,
+    terrain,
+    grass,
+    traffic,
+    pedestrians,
+    missions,
+    districtWorld,
+    rain,
+    rig,
+    controls,
+    colliders,
   };
 
   document.addEventListener('visibilitychange', () => {
