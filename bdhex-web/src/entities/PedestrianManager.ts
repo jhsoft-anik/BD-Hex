@@ -38,7 +38,7 @@ export class PedestrianManager {
 
   private async build(assets: AssetManager): Promise<void> {
     const rnd = mulberry32(1234);
-    const variants = ['person', 'person2', 'person3'];
+    const variants = ['pedestrian_1', 'pedestrian_2', 'pedestrian_3'];
     const templates: THREE.Group[] = [];
     const clipLists: THREE.AnimationClip[][] = [];
     for (const id of variants) {

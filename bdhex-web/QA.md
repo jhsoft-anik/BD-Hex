@@ -49,6 +49,27 @@ but are not booted in Phase 1.
   see Actions run for this commit. Signing reuses the repo
   `DEBUG_KEYSTORE_BASE64` secret (applicationId `com.bdhex.game`).
 
+## Phase 2 (2026-12-30): asset pipeline & manifest v2
+
+- Sounds copied to `public/assets/sounds/` (MD5-identical to Kotlin
+  assets); AudioManager now plays the real WAVs (engine loop pitch by
+  speed) with synthesized fallback until samples decode.
+- Manifest v2 logical keys (`hero_taxi`, `traffic_cng`, …,
+  `building_dhaka_mid_*`, `prop_*`, `pedestrian_*`) with
+  scaleOverride / yOffset / yawCorrectionDeg / materialOverrides.
+  Toy building GLBs removed from the web copy + manifest (originals
+  intact in `../app/src/main/assets/buildings/`); Phase-1 procedural
+  facades remain the active street buildings.
+- AssetManager: offline DRACO (`public/draco/gltf/`), Box3 grounding,
+  sRGB/anisotropy fixes, vehicle PBR heuristics (glass/tire/paint/
+  lights), contact shadows, file-PBR auto-load from
+  `textures/<name>/` with procedural fallback.
+- StreetTraffic places CNG + rickshaw loops, parked sedan/police and
+  3 pedestrians on the demo street for side-by-side inspection.
+- `ASSETS_README.md` lists exact drop-in filenames/resolutions.
+- Verified: `tsc --noEmit` PASS, `vite build` PASS. Device visual
+  check still pending (accessibility service off).
+
 ## Known limitations (honest list)
 
 - Trees are layered leaf cards (distant-prop geometry), hero trees

@@ -5,6 +5,7 @@ import { Loop } from './core/Loop';
 import { QualityManager, type QualityTier } from './core/QualityManager';
 import { CameraRig } from './entities/CameraRig';
 import { PlayerVehicle } from './entities/PlayerVehicle';
+import { StreetTraffic } from './entities/StreetTraffic';
 import { MobileControls } from './input/MobileControls';
 import { Atmosphere, type TimeOfDay } from './rendering/Atmosphere';
 import { LightingRig } from './rendering/LightingRig';
@@ -74,17 +75,29 @@ async function main(): Promise<void> {
   setStatus('loading sky environment…');
   await atmosphere.tryLoadHdri(); // silent fallback to generated sky PMREM
 
+  setStatus('loading asset manifest…');
+  const assets = new AssetManager(engine.renderer);
+  await assets.init();
+
   setStatus('building terrain…');
-  const terrain = new TerrainSystem(scene, factory);
-  const roads = new RoadBuilder(scene, factory, contactTex);
+  const asphaltSet = await assets.loadPbrSet('asphalt');
+  const sidewalkSet = await assets.loadPbrSet('concrete');
+  const groundSet = await assets.loadPbrSet('grass');
+  const terrain = new TerrainSystem(scene, factory, groundSet);
+  const roads = new RoadBuilder(scene, factory, contactTex, {
+    asphalt: asphaltSet,
+    sidewalk: sidewalkSet,
+  });
   const demo = new DemoStreet(scene, factory);
   const colliders = [...roads.colliders, ...demo.colliders];
 
   setStatus('loading hero vehicle…');
-  const assets = new AssetManager();
-  await assets.init();
   const vehicle = new PlayerVehicle(scene, contactTex);
   await vehicle.load(assets);
+
+  setStatus('placing street traffic…');
+  const streetTraffic = new StreetTraffic(scene, assets, contactTex);
+  await streetTraffic.build();
 
   const applyTime = (tod: TimeOfDay): void => {
     atmosphere.applyPreset(tod, lighting, (v) => engine.setExposure(v));
@@ -94,10 +107,10 @@ async function main(): Promise<void> {
   };
 
   // On-foot character (skinned GLB walk/run/idle when clips exist).
-  const footGroup = await assets.instantiateCharacter('biz');
+  const footGroup = await assets.instantiateCharacter('player_biz');
   AssetManager.setShadowFlags(footGroup, true, true);
   const footMixer = new THREE.AnimationMixer(footGroup);
-  const footClips = await assets.animations('biz');
+  const footClips = await assets.animations('player_biz');
   const clipFor = (name: string): THREE.AnimationAction | null => {
     const clip = footClips.find((c) => c.name.toLowerCase().includes(name.toLowerCase()));
     return clip ? footMixer.clipAction(clip) : null;
@@ -140,7 +153,10 @@ async function main(): Promise<void> {
 
   const audio = new AudioManager();
   const controls = new MobileControls(hudRoot);
-  controls.onUnlock = () => audio.unlock();
+  controls.onUnlock = () => {
+    audio.unlock();
+    void audio.loadSamples(assets.sounds);
+  };
 
   const hud = new Hud(hudRoot);
   const panel = new DebugPanel(hudRoot, {
@@ -223,6 +239,7 @@ async function main(): Promise<void> {
     }
 
     terrain.update(dt);
+    streetTraffic.update(dt);
     districtTimer += dt;
     if (districtTimer > 0.3) {
       districtTimer = 0;

@@ -13,7 +13,64 @@ export class AudioManager {
   private engineGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private readonly samples = new Map<string, AudioBuffer>();
+  private engineSource: AudioBufferSourceNode | null = null;
+  private samplesRequested = false;
   muted = false;
+
+  /** Fetch+decode real .wav samples (manifest sounds); failures keep synth fallback. */
+  async loadSamples(urls: Record<string, string>): Promise<void> {
+    if (!this.ctx || this.samplesRequested) return;
+    this.samplesRequested = true;
+    const entries = Object.entries(urls);
+    await Promise.all(
+      entries.map(async ([name, url]) => {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) return;
+          const buf = await this.ctx!.decodeAudioData(await res.arrayBuffer());
+          this.samples.set(name, buf);
+        } catch {
+          /* keep synthesized fallback for this sound */
+        }
+      }),
+    );
+    this.maybeStartEngineSample();
+  }
+
+  private maybeStartEngineSample(): void {
+    if (!this.ctx || !this.master || this.engineSource) return;
+    const buf = this.samples.get('engine');
+    if (!buf) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const g = this.ctx.createGain();
+    g.gain.value = 0;
+    src.connect(g);
+    g.connect(this.master);
+    src.start();
+    this.engineSource = src;
+    this.engineSampleGain = g;
+    if (this.engineGain) this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+  }
+
+  private engineSampleGain: GainNode | null = null;
+
+  private playSample(name: string, gain = 0.5, rate = 1): boolean {
+    if (!this.ctx || !this.master) return false;
+    const buf = this.samples.get(name);
+    if (!buf) return false;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g);
+    g.connect(this.master);
+    src.start();
+    return true;
+  }
 
   unlock(): void {
     if (!this.ctx) {
@@ -52,7 +109,14 @@ export class AudioManager {
 
   /** norm: 0..1 speed fraction; running=false (on foot) silences it. */
   setEngine(norm: number, running: boolean): void {
-    if (!this.ctx || !this.engineOsc || !this.engineGain || !this.engineFilter) return;
+    if (!this.ctx) return;
+    if (this.engineSource) {
+      const n = Math.min(1, Math.max(0, norm));
+      this.engineSource.playbackRate.setTargetAtTime(0.65 + n * 1.1, this.ctx.currentTime, 0.08);
+      this.engineSampleGain?.gain.setTargetAtTime(running ? 0.1 + n * 0.16 : 0, this.ctx.currentTime, 0.12);
+      return;
+    }
+    if (!this.engineOsc || !this.engineGain || !this.engineFilter) return;
     const t = this.ctx.currentTime;
     const n = Math.min(1, Math.max(0, norm));
     this.engineOsc.frequency.setTargetAtTime(52 + n * 150, t, 0.08);
@@ -79,20 +143,24 @@ export class AudioManager {
   }
 
   horn(): void {
+    if (this.playSample('horn', 0.7)) return;
     this.blip(370, 370, 0.32, 0.16, 'square');
     this.blip(466, 466, 0.32, 0.16, 'square');
   }
 
   cash(): void {
+    if (this.playSample('cash', 0.6)) return;
     this.blip(880, 880, 0.09, 0.14, 'sine');
     this.blip(1318, 1318, 0.16, 0.14, 'sine', 0.09);
   }
 
   pickup(): void {
+    if (this.playSample('pickup', 0.6)) return;
     this.blip(659, 988, 0.14, 0.13, 'sine');
   }
 
   crash(): void {
+    if (this.playSample('crash', 0.8)) return;
     if (!this.ctx || !this.master) return;
     const ctx = this.ctx;
     if (!this.noiseBuffer) {

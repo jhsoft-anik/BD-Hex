@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ProceduralPbrFactory } from '../rendering/ProceduralPbrFactory';
+import { AssetManager, type LoadedPbrSet } from './AssetManager';
 import type { BoxCollider } from './DistrictWorld';
 import { heightAt, mulberry32 } from './geo';
 
@@ -27,17 +28,26 @@ export class RoadBuilder {
   readonly colliders: BoxCollider[] = [];
   private globeMat!: THREE.MeshStandardMaterial;
 
-  constructor(scene: THREE.Scene, factory: ProceduralPbrFactory, contactTex: THREE.Texture) {
-    const road = factory.makeAsphaltRoad();
-    const roadMat = new THREE.MeshStandardMaterial({
-      map: road.map,
-      roughnessMap: road.roughnessMap,
-      bumpMap: road.bumpMap,
-      bumpScale: 0.6,
-      roughness: 1,
-      metalness: 0,
-      envMapIntensity: 0.35,
-    });
+  constructor(
+    scene: THREE.Scene,
+    factory: ProceduralPbrFactory,
+    contactTex: THREE.Texture,
+    pbr?: { asphalt?: LoadedPbrSet | null; sidewalk?: LoadedPbrSet | null },
+  ) {
+    const roadMat = pbr?.asphalt
+      ? AssetManager.materialFromFiles(pbr.asphalt, 1, 25, { envMapIntensity: 0.35 })
+      : (() => {
+          const road = factory.makeAsphaltRoad();
+          return new THREE.MeshStandardMaterial({
+            map: road.map,
+            roughnessMap: road.roughnessMap,
+            bumpMap: road.bumpMap,
+            bumpScale: 0.6,
+            roughness: 1,
+            metalness: 0,
+            envMapIntensity: 0.35,
+          });
+        })();
     const roadGeo = new THREE.PlaneGeometry(ROAD_WIDTH, ROAD_LEN, 1, 30);
     roadGeo.rotateX(-Math.PI / 2);
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -47,15 +57,19 @@ export class RoadBuilder {
     this.group.add(roadMesh);
 
     // Raised sidewalks (boxes so the edge reads solid from street level).
-    const walk = factory.makeSidewalk();
-    const walkMat = new THREE.MeshStandardMaterial({
-      map: walk.map,
-      roughnessMap: walk.roughnessMap,
-      bumpMap: walk.bumpMap,
-      bumpScale: 0.4,
-      roughness: 1,
-      metalness: 0,
-    });
+    const walkMat = pbr?.sidewalk
+      ? AssetManager.materialFromFiles(pbr.sidewalk, 1, 60, {})
+      : (() => {
+          const walk = factory.makeSidewalk();
+          return new THREE.MeshStandardMaterial({
+            map: walk.map,
+            roughnessMap: walk.roughnessMap,
+            bumpMap: walk.bumpMap,
+            bumpScale: 0.4,
+            roughness: 1,
+            metalness: 0,
+          });
+        })();
     const walkGeo = new THREE.BoxGeometry(2.6, 0.16, ROAD_LEN);
     for (const s of [-1, 1]) {
       const m = new THREE.Mesh(walkGeo, walkMat);

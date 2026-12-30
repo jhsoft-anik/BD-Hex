@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ProceduralPbrFactory } from '../rendering/ProceduralPbrFactory';
+import { AssetManager, type LoadedPbrSet } from './AssetManager';
 import { heightAt } from './geo';
 
 /**
@@ -12,7 +13,7 @@ export class TerrainSystem {
   readonly group = new THREE.Group();
   private readonly waterBump: THREE.Texture;
 
-  constructor(scene: THREE.Scene, factory: ProceduralPbrFactory) {
+  constructor(scene: THREE.Scene, factory: ProceduralPbrFactory, groundOverride?: LoadedPbrSet | null) {
     const W = 3550;
     const D = 4150;
     const geo = new THREE.PlaneGeometry(W, D, 118, 138);
@@ -24,16 +25,20 @@ export class TerrainSystem {
       pos.setY(i, heightAt(x, z));
     }
     geo.computeVertexNormals();
-    const grass = factory.makeGrass(1);
-    for (const t of [grass.map, grass.roughnessMap, grass.bumpMap]) t.repeat.set(320, 380);
-    const groundMat = new THREE.MeshStandardMaterial({
-      map: grass.map,
-      roughnessMap: grass.roughnessMap,
-      bumpMap: grass.bumpMap,
-      bumpScale: 0.7,
-      roughness: 1,
-      metalness: 0,
-    });
+    const groundMat = groundOverride
+      ? AssetManager.materialFromFiles(groundOverride, 320, 380, {})
+      : (() => {
+          const grass = factory.makeGrass(1);
+          for (const t of [grass.map, grass.roughnessMap, grass.bumpMap]) t.repeat.set(320, 380);
+          return new THREE.MeshStandardMaterial({
+            map: grass.map,
+            roughnessMap: grass.roughnessMap,
+            bumpMap: grass.bumpMap,
+            bumpScale: 0.7,
+            roughness: 1,
+            metalness: 0,
+          });
+        })();
     const ground = new THREE.Mesh(geo, groundMat);
     ground.receiveShadow = true;
     ground.name = 'terrain';

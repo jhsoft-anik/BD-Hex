@@ -48,20 +48,20 @@ export class TrafficManager {
 
   private async build(assets: AssetManager): Promise<void> {
     const kinds: Array<[string, number, [number, number], number]> = [
-      ['car_sedan', 2, [7, 10], 0.33],
-      ['car_taxi', 1, [7, 9], 0.33],
-      ['rickshaw', 2, [4, 5.5], 0.37],
-      ['cng', 1, [6, 8], 0.33],
-      ['car_police', 1, [8, 10], 0.33],
+      ['traffic_sedan', 2, [7, 10], 0.33],
+      ['hero_taxi', 1, [7, 9], 0.33],
+      ['traffic_rickshaw', 2, [4, 5.5], 0.37],
+      ['traffic_cng', 1, [6, 8], 0.33],
+      ['traffic_police', 1, [8, 10], 0.33],
     ];
     const lanes = AVENUES.slice(1, 6);
     let idx = 0;
     for (const [id, count, [lo, hi], wheelR] of kinds) {
       for (let n = 0; n < count; n++) {
         const model = await assets.instantiate(id);
+        assets.upgradeVehicleMaterials(model);
         AssetManager.setShadowFlags(model, true, true);
-        const contact = this.makeContact();
-        model.add(contact);
+        const contact = assets.addContactShadow(model, 4.6, 4.6, this.contactTex);
         this.group.add(model);
         const dirZ = idx % 2 === 0 ? 1 : -1;
         const avenueX = lanes[idx % lanes.length];
@@ -89,16 +89,6 @@ export class TrafficManager {
     }
   }
 
-  private makeContact(): THREE.Mesh {
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.4, 5.4),
-      new THREE.MeshBasicMaterial({ map: this.contactTex, transparent: true, depthWrite: false }),
-    );
-    m.rotation.x = -Math.PI / 2;
-    m.position.y = 0.06;
-    m.renderOrder = 3;
-    return m;
-  }
 
   update(dt: number): void {
     for (const a of this.agents) {
