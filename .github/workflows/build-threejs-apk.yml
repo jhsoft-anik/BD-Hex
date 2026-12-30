@@ -63,7 +63,8 @@ jobs:
           mkdir -p "${SDK_ROOT}/licenses"
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="${SDK_ROOT}" --licenses > /dev/null 2>&1 || true
-          yes | "$SDKMANAGER" --sdk_root="${SDK_ROOT}" "platform-tools" "platforms;android-36.1" "build-tools;36.0.0" || \
+          yes | "$SDKMANAGER" --sdk_root="${SDK_ROOT}" "platform-tools" "platforms;android-37" "build-tools;36.0.0" || \
+            yes | "$SDKMANAGER" --sdk_root="${SDK_ROOT}" "platform-tools" "platforms;android-36.1" "build-tools;36.0.0" || \
             yes | "$SDKMANAGER" --sdk_root="${SDK_ROOT}" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Install & build web app
