@@ -67,7 +67,7 @@ export class DemoStreet {
       const key = `${v.floors}|${v.cols}|${v.signText}|${v.brick ? 'b' : 'p'}|${v.base}`;
       let mat = facadeCache.get(key);
       if (!mat) {
-        const set: PbrSet = factory.makeFacade({
+        const set: PbrSet = factory.cachedFacade({
           seed: 1000 + v.floors * 37 + v.cols * 11 + v.signText.length * 7,
           base: v.base,
           floors: v.floors,
@@ -94,11 +94,15 @@ export class DemoStreet {
       return mat;
     };
 
+    const sideSets = {
+      brick: factory.makeBrick(2),
+      plaster: factory.makeConcrete(2),
+    };
     const sideMaterial = (base: string, brick: boolean): THREE.MeshStandardMaterial => {
       const key = `${base}|${brick ? 'b' : 'p'}`;
       let mat = sideCache.get(key);
       if (!mat) {
-        const set = brick ? factory.makeBrick(2) : factory.makeConcrete(2);
+        const set = brick ? sideSets.brick : sideSets.plaster;
         mat = new THREE.MeshStandardMaterial({
           map: set.map,
           roughnessMap: set.roughnessMap,

@@ -59,12 +59,12 @@ export class DistrictWorld {
     scene.add(this.group);
   }
 
-  build(onProgress: (msg: string) => void): void {
+  async build(onProgress: (msg: string) => void): Promise<void> {
     const rnd = mulberry32(42);
     onProgress('placing district towns…');
-    this.buildTowns(rnd);
+    await this.buildTowns(rnd);
     onProgress('placing villages…');
-    this.buildVillages(rnd);
+    await this.buildVillages(rnd);
   }
 
   private facadeMaterial(floors: number, cols: number, signIdx: number, base: string, brick: boolean): THREE.MeshStandardMaterial {
@@ -72,7 +72,7 @@ export class DistrictWorld {
     let mat = this.matCache.get(key);
     if (!mat) {
       const [signText, signColor] = SIGNS[signIdx % SIGNS.length];
-      const set: PbrSet = this.factory.makeFacade({
+      const set: PbrSet = this.factory.cachedFacade({
         seed: 3000 + floors * 53 + cols * 17 + signIdx * 101,
         base,
         floors,
@@ -99,11 +99,16 @@ export class DistrictWorld {
     return mat;
   }
 
+  private sideSets: { brick: PbrSet; plaster: PbrSet } | null = null;
+
   private sideMaterial(base: string, brick: boolean): THREE.MeshStandardMaterial {
     const key = `side|${base}|${brick ? 'b' : 'p'}`;
     let mat = this.matCache.get(key);
     if (!mat) {
-      const set = brick ? this.factory.makeBrick(2) : this.factory.makeConcrete(2);
+      if (!this.sideSets) {
+        this.sideSets = { brick: this.factory.makeBrick(2), plaster: this.factory.makeConcrete(2) };
+      }
+      const set = brick ? this.sideSets.brick : this.sideSets.plaster;
       mat = new THREE.MeshStandardMaterial({
         map: set.map,
         roughnessMap: set.roughnessMap,
@@ -154,8 +159,10 @@ export class DistrictWorld {
     this.colliders.push({ minX: wx - fw / 2, maxX: wx + fw / 2, minZ: wz - fd / 2, maxZ: wz + fd / 2 });
   }
 
-  private buildTowns(rnd: () => number): void {
+  private async buildTowns(rnd: () => number): Promise<void> {
+    let townIdx = 0;
     for (const district of DISTRICTS) {
+      if (++townIdx % 4 === 0) await new Promise<void>((r) => setTimeout(r, 0));
       const tcx = lonToWorldX(district.lon);
       const tcz = latToWorldZ(district.lat);
       if (Math.hypot(tcx, tcz) < 230) continue; // Dhaka = Phase-1 demo street
@@ -200,7 +207,7 @@ export class DistrictWorld {
     }
   }
 
-  private buildVillages(rnd: () => number): void {
+  private async buildVillages(rnd: () => number): Promise<void> {
     let tries = 0;
     let placed = 0;
     while (placed < 45 && tries < 600) {
@@ -222,6 +229,7 @@ export class DistrictWorld {
       }
       if (nearTown) continue;
       placed++;
+      if (placed % 8 === 0) await new Promise<void>((r) => setTimeout(r, 0));
       const group = new THREE.Group();
       group.position.set(vx, 0, vz);
       const houses = 3 + Math.floor(rnd() * 4);

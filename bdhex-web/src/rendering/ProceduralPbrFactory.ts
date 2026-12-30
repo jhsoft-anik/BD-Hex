@@ -310,6 +310,34 @@ export class ProceduralPbrFactory {
    * maps a whole facade face; caller generates 1 texture set per
    * floors/cols/sign combination and reuses it across similar blocks.
    */
+  private readonly facadeCache = new Map<string, PbrSet>();
+
+  /**
+   * Cached facade sets: generation is expensive (canvas painting) and
+   * each set is ~4 GPU textures, so the whole app shares at most 8
+   * facade sets. Beyond the cap, the first cached set is reused —
+   * building variety comes from geometry/tint, not unique textures.
+   */
+  cachedFacade(opts: {
+    seed: number;
+    base: string;
+    floors: number;
+    cols: number;
+    signText: string;
+    signColor: string;
+    brick?: boolean;
+  }): PbrSet {
+    const key = `${opts.floors}|${opts.cols}|${opts.signText}|${opts.base}|${opts.brick ? 'b' : 'p'}`;
+    const hit = this.facadeCache.get(key);
+    if (hit) return hit;
+    if (this.facadeCache.size >= 8) {
+      return this.facadeCache.values().next().value as PbrSet;
+    }
+    const set = this.makeFacade(opts);
+    this.facadeCache.set(key, set);
+    return set;
+  }
+
   makeFacade(opts: {
     seed: number;
     base: string;

@@ -97,9 +97,11 @@ async function main(): Promise<void> {
   const demo = new DemoStreet(scene, factory);
 
   setStatus('building highway network…');
+  await new Promise<void>((r) => setTimeout(r, 30));
   const roadNetwork = new RoadNetworkWorld(scene, factory, asphaltSet);
+  await new Promise<void>((r) => setTimeout(r, 30));
   const districtWorld = new DistrictWorld(scene, factory);
-  districtWorld.build((msg) => setStatus(msg));
+  await districtWorld.build((msg) => setStatus(msg));
   const colliders = [...roads.colliders, ...demo.colliders, ...districtWorld.colliders];
 
   setStatus('loading hero vehicle…');
