@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import type { LightingRig } from './LightingRig';
 
 export type TimeOfDay = 'morning' | 'golden' | 'night';
@@ -114,7 +114,7 @@ export class Atmosphere {
   /** Optional HDRI env; silently keeps generated sky env when absent. */
   async tryLoadHdri(url = './assets/hdri/env.hdr'): Promise<boolean> {
     try {
-      const tex = await new RGBELoader().loadAsync(url);
+      const tex = await new HDRLoader().loadAsync(url);
       tex.mapping = THREE.EquirectangularReflectionMapping;
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       const rt = pmrem.fromEquirectangular(tex);

@@ -305,7 +305,7 @@ export class RoadNetworkWorld {
     ): void => {
       pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
       pos.push(ax, ay, az, cx, cy, cz, dx, dy, dz);
-      uv.push(u0, v0, u1, v0, u1, v1);
+      uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
     };
 
     for (const e of this.edges) {

@@ -82,7 +82,6 @@ export class AssetManager {
     // copied verbatim into dist/draco/gltf/ by Vite (no CDN fetch).
     const draco = new DRACOLoader();
     draco.setDecoderPath('./draco/gltf/');
-    draco.setDecoderConfig({ type: 'wasm' });
     this.loader.setDRACOLoader(draco);
     this.maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 4;
   }
@@ -366,7 +365,10 @@ export class AssetManager {
         const url = `./${dir}${field}.${ext}`;
         try {
           const res = await fetch(url, { method: 'HEAD' });
-          if (res.ok) return url;
+          // SPA fallbacks (vite preview) answer 200 text/html for missing
+          // files — only accept real image responses.
+          const ct = res.headers.get('content-type') ?? '';
+          if (res.ok && ct.startsWith('image/')) return url;
         } catch {
           return null;
         }
@@ -375,6 +377,21 @@ export class AssetManager {
     };
     const albedoUrl = await probe('albedo');
     if (!albedoUrl) return null;
+    try {
+      return await this.loadPbrSetFromUrls(name, dir, albedoUrl, probe);
+    } catch {
+      return null; // any loader failure -> procedural fallback (pack rule)
+    }
+  }
+
+  private async loadPbrSetFromUrls(
+    name: string,
+    dir: string,
+    albedoUrl: string,
+    probe: (field: string) => Promise<string | null>,
+  ): Promise<LoadedPbrSet | null> {
+    void name;
+    void dir;
     const loader = new THREE.TextureLoader();
     const loadTex = async (field: string, srgb: boolean): Promise<THREE.Texture | undefined> => {
       const url = await probe(field);

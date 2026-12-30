@@ -487,6 +487,16 @@ async function main(): Promise<void> {
   loop.onFps = (avgMs) => quality.evaluate(avgMs);
   loop.start();
 
+  // Debug/QA hook (read-only inspection via console/eval).
+  (window as unknown as Record<string, unknown>)['__bdhex'] = {
+    scene,
+    camera,
+    engine,
+    vehicle,
+    atmosphere,
+    lighting,
+  };
+
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) audio.setEngine(0, false);
   });
