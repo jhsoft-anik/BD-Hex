@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { ProceduralPbrFactory } from '../rendering/ProceduralPbrFactory';
 import { AssetManager, type LoadedPbrSet } from './AssetManager';
 import { DISTRICTS } from './districtData';
-import { heightAt, latToWorldZ, lonToWorldX, mulberry32, riverDistanceAt } from './geo';
+import { heightAt, latToWorldZ, lonToWorldX, riverDistanceAt } from './geo';
 
 const SAMPLE_STEP = 10;
 const CITY_SKIP = 280;
@@ -393,6 +393,5 @@ export class RoadNetworkWorld {
       pillars.name = 'bridge-pillars';
       this.group.add(pillars);
     }
-    void mulberry32(1);
   }
 }

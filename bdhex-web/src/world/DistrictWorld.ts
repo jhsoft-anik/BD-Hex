@@ -21,10 +21,28 @@ export interface BoxCollider {
   maxZ: number;
 }
 
+/** Cheap placement record generated at boot; meshes built lazily. */
+interface BuildingSpot {
+  wx: number;
+  wz: number;
+  groundY: number;
+  yawDeg: number;
+  floors: number;
+  cols: number;
+  signIdx: number;
+  base: string;
+  brick: boolean;
+  w: number;
+  h: number;
+  d: number;
+}
+
 interface TownGroup {
   x: number;
   z: number;
   group: THREE.Group;
+  built: boolean;
+  spots: BuildingSpot[];
 }
 
 const STREAM_RADIUS_SQ = 360 * 360;
@@ -42,9 +60,12 @@ const BASES = ['#cbb99b', '#d3c3a5', '#b98d6f', '#c9b8a3', '#a98a76'];
  * District towns + villages, ported from CityScene.kt placement rules
  * (seed 42, same plot rolls/heights) but built from the cohesive
  * procedural PBR facade family — no toy GLB mixing (Phase 2 rule).
- * Each town is a Group toggled by distance streaming (550 m, masked
- * by FogExp2); teleporting between districts only flips visibility,
- * never rebuilds geometry, so jumps cannot hitch.
+ *
+ * Boot only generates placement records + colliders (no meshes, no
+ * materials): town meshes instantiate lazily on first entry within
+ * the 360 m stream radius and stay resident afterwards (shared unit
+ * geometry + cached facade materials), so boot stays light and
+ * teleporting between districts never rebuilds the world.
  */
 export class DistrictWorld {
   readonly group = new THREE.Group();
@@ -52,6 +73,7 @@ export class DistrictWorld {
   private readonly towns: TownGroup[] = [];
   private readonly facadeMats: THREE.MeshStandardMaterial[] = [];
   private readonly matCache = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly unitBuildingGeo = AssetManager.makeBuildingGeometry(1, 1, 1);
 
   constructor(
     scene: THREE.Scene,
@@ -124,13 +146,9 @@ export class DistrictWorld {
     return mat;
   }
 
-  private addBuilding(
-    parent: THREE.Object3D,
-    wx: number,
-    wz: number,
-    rnd: () => number,
-  ): void {
-    const y = heightAt(wx, wz);
+  /** Consumes rnd in the exact legacy addBuilding order. */
+  private planBuilding(rnd: () => number, wx: number, wz: number): BuildingSpot | null {
+    const groundY = heightAt(wx, wz);
     const floorsTotal = 2 + Math.floor(rnd() * 4); // 2..5 in district towns
     const h = floorsTotal * 3.1;
     const w = 8 + rnd() * 6;
@@ -138,28 +156,40 @@ export class DistrictWorld {
     const yawDeg = Math.floor(rnd() * 4) * 90;
     const base = BASES[Math.floor(rnd() * BASES.length)];
     const brick = rnd() < 0.3;
-    const front = this.facadeMaterial(
-      Math.max(1, floorsTotal - 1),
-      Math.max(2, Math.round(w / 3)),
-      Math.floor(rnd() * SIGNS.length),
+    const signIdx = Math.floor(rnd() * SIGNS.length);
+    const spot: BuildingSpot = {
+      wx,
+      wz,
+      groundY,
+      yawDeg,
+      floors: Math.max(1, floorsTotal - 1),
+      cols: Math.max(2, Math.round(w / 3)),
+      signIdx,
       base,
       brick,
-    );
-    const side = this.sideMaterial(base, brick);
-    const roof = side;
-    // 2 material groups (all sides facade, top/bottom roof) = 2 draws.
-    const mesh = new THREE.Mesh(AssetManager.makeBuildingGeometry(w, h, d), [front, roof]);
-    mesh.position.set(wx, y + h / 2, wz);
-    mesh.rotation.y = THREE.MathUtils.degToRad(yawDeg);
-    mesh.castShadow = false; // town buildings never cast (shadow cam is +-50m anyway)
-    mesh.receiveShadow = true;
-    mesh.updateMatrix();
-    mesh.matrixAutoUpdate = false;
-    parent.add(mesh);
+      w,
+      h,
+      d,
+    };
     const swap = yawDeg === 90 || yawDeg === 270;
     const fw = swap ? d : w;
     const fd = swap ? w : d;
     this.colliders.push({ minX: wx - fw / 2, maxX: wx + fw / 2, minZ: wz - fd / 2, maxZ: wz + fd / 2 });
+    return spot;
+  }
+
+  private instantiateSpot(town: TownGroup, spot: BuildingSpot): void {
+    const front = this.facadeMaterial(spot.floors, spot.cols, spot.signIdx, spot.base, spot.brick);
+    const roof = this.sideMaterial(spot.base, spot.brick);
+    const mesh = new THREE.Mesh(this.unitBuildingGeo, [front, roof]);
+    mesh.scale.set(spot.w, spot.h, spot.d);
+    mesh.position.set(spot.wx - town.x, spot.groundY + spot.h / 2, spot.wz - town.z);
+    mesh.rotation.y = THREE.MathUtils.degToRad(spot.yawDeg);
+    mesh.castShadow = false; // town buildings never cast (shadow cam is +-50m anyway)
+    mesh.receiveShadow = true;
+    mesh.updateMatrix();
+    mesh.matrixAutoUpdate = false;
+    town.group.add(mesh);
   }
 
   private async buildTowns(rnd: () => number): Promise<void> {
@@ -169,10 +199,7 @@ export class DistrictWorld {
       const tcx = lonToWorldX(district.lon);
       const tcz = latToWorldZ(district.lat);
       if (Math.hypot(tcx, tcz) < 230) continue; // Dhaka = Phase-1 demo street
-      const group = new THREE.Group();
-      group.position.set(tcx, 0, tcz);
-      const local = new THREE.Group();
-      group.add(local);
+      const spots: BuildingSpot[] = [];
       for (let ox = -50; ox <= 50; ox += 20) {
         for (let oz = -50; oz <= 50; oz += 20) {
           const bx = tcx + ox + (rnd() - 0.5) * 6;
@@ -181,32 +208,16 @@ export class DistrictWorld {
           if (bh <= -0.2) continue;
           const roll = rnd();
           if (roll < 0.55) {
-            // Build in world XZ but parented under the town group at
-            // (tcx,0,tcz): offset the mesh back by the group origin.
-            const before = this.colliders.length;
-            this.addBuilding(local, bx - tcx, bz - tcz, rnd);
-            // addBuilding computed height/collider at the local coords;
-            // fix collider + mesh Y grounding to world values.
-            const mesh = local.children[local.children.length - 1] as THREE.Mesh;
-            if (mesh) { mesh.position.y = bh + (mesh.geometry as THREE.BoxGeometry).parameters.height / 2; mesh.updateMatrix(); }
-            if (this.colliders.length > before) {
-              const c = this.colliders[this.colliders.length - 1];
-              const dx = bx - tcx;
-              const dz = bz - tcz;
-              const hw = (c.maxX - c.minX) / 2;
-              const hd = (c.maxZ - c.minZ) / 2;
-              c.minX = bx - hw;
-              c.maxX = bx + hw;
-              c.minZ = bz - hd;
-              c.maxZ = bz + hd;
-              void dx;
-              void dz;
-            }
+            const spot = this.planBuilding(rnd, bx, bz);
+            if (spot) spots.push(spot);
           }
         }
       }
+      const group = new THREE.Group();
+      group.position.set(tcx, 0, tcz);
+      group.visible = false;
       this.group.add(group);
-      this.towns.push({ x: tcx, z: tcz, group });
+      this.towns.push({ x: tcx, z: tcz, group, built: false, spots });
     }
   }
 
@@ -233,30 +244,21 @@ export class DistrictWorld {
       if (nearTown) continue;
       placed++;
       if (placed % 8 === 0) await new Promise<void>((r) => setTimeout(r, 0));
-      const group = new THREE.Group();
-      group.position.set(vx, 0, vz);
+      const spots: BuildingSpot[] = [];
       const houses = 3 + Math.floor(rnd() * 4);
       for (let hIdx = 0; hIdx < houses; hIdx++) {
         const hx = vx + (rnd() - 0.5) * 34;
         const hz = vz + (rnd() - 0.5) * 34;
         const hh = heightAt(hx, hz);
         if (hh < 0.2) continue;
-        const before = this.colliders.length;
-        this.addBuilding(group, hx - vx, hz - vz, rnd);
-        const mesh = group.children[group.children.length - 1] as THREE.Mesh;
-        if (mesh) { mesh.position.y = hh + (mesh.geometry as THREE.BoxGeometry).parameters.height / 2; mesh.updateMatrix(); }
-        if (this.colliders.length > before) {
-          const c = this.colliders[this.colliders.length - 1];
-          const hw = (c.maxX - c.minX) / 2;
-          const hd = (c.maxZ - c.minZ) / 2;
-          c.minX = hx - hw;
-          c.maxX = hx + hw;
-          c.minZ = hz - hd;
-          c.maxZ = hz + hd;
-        }
+        const spot = this.planBuilding(rnd, hx, hz);
+        if (spot) spots.push(spot);
       }
+      const group = new THREE.Group();
+      group.position.set(vx, 0, vz);
+      group.visible = false;
       this.group.add(group);
-      this.towns.push({ x: vx, z: vz, group });
+      this.towns.push({ x: vx, z: vz, group, built: false, spots });
     }
   }
 
@@ -265,12 +267,29 @@ export class DistrictWorld {
     for (const m of this.facadeMats) m.emissiveIntensity = on ? 1.5 : 0;
   }
 
-  /** Chunk activation: only nearby town groups stay in the render path. */
+  /**
+   * Chunk activation: nearby town groups instantiate their meshes on
+   * first entry, then toggle visibility. Distant groups cost nothing.
+   */
   update(playerX: number, playerZ: number): void {
     for (const t of this.towns) {
       const dx = t.x - playerX;
       const dz = t.z - playerZ;
-      t.group.visible = dx * dx + dz * dz < STREAM_RADIUS_SQ;
+      const near = dx * dx + dz * dz < STREAM_RADIUS_SQ;
+      t.group.visible = near;
+      if (near && !t.built) {
+        t.built = true;
+        for (const spot of t.spots) this.instantiateSpot(t, spot);
+      }
     }
+  }
+
+  /** Diagnostics: towns whose meshes exist (lazy-instantiated). */
+  builtTownCount(): number {
+    return this.towns.filter((t) => t.built).length;
+  }
+
+  totalTownCount(): number {
+    return this.towns.length;
   }
 }

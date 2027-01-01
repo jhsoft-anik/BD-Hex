@@ -170,10 +170,21 @@ export class TerrainSystem {
     nearWater.name = 'water-near';
     this.group.add(nearWater);
 
-    // Far water disc under the near plane (horizon sea).
-    this.farWaterMat = this.nearWaterMat.clone();
-    this.farWaterMat.vertexColors = false;
-    this.farWaterMat.needsUpdate = true;
+    // Far water disc under the near plane (horizon sea). Own material
+    // instance (no wave injection, no vertex colours) — cloning the
+    // injected near material produced an invalid shared program.
+    this.farWaterMat = new THREE.MeshPhysicalMaterial({
+      color: '#2b5d6b',
+      roughness: 0.16,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.94,
+      normalMap: this.normalTex,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      clearcoat: 0.4,
+      clearcoatRoughness: 0.3,
+      envMapIntensity: 1.2,
+    });
     const farWaterGeo = new THREE.PlaneGeometry(FAR_SIZE, FAR_SIZE);
     farWaterGeo.rotateX(-Math.PI / 2);
     const farWater = new THREE.Mesh(farWaterGeo, this.farWaterMat);
@@ -241,7 +252,7 @@ export class TerrainSystem {
            ) * 0.3333;`,
         );
     };
-    mat.customProgramCacheKey = () => 'water-waves-v1';
+    mat.customProgramCacheKey = () => 'water-waves-v2-near';
   }
 
   setWaterTuning(tuning: Partial<WaterTuning>): void {

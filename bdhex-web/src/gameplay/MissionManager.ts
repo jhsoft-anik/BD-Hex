@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DISTRICTS, RIVERS } from '../world/districtData';
-import { latToWorldZ, lonToWorldX, mulberry32, nearestDistrict } from '../world/geo';
+import { heightAt, latToWorldZ, lonToWorldX, mulberry32, nearestDistrict } from '../world/geo';
 
 export type MissionEvent = 'pickup' | 'deliver';
 
@@ -124,7 +124,7 @@ export class MissionManager {
 
     // Marker follows the current target.
     this.beacon.visible = this.hasTarget;
-    this.beacon.position.set(tx, 0, tz);
+    this.beacon.position.set(tx, heightAt(tx, tz), tz);
     this.diamond.position.y = 8 + Math.sin(elapsedSec * 2.2) * 0.9;
     this.diamond.rotation.y = elapsedSec * 1.6;
   }
@@ -148,20 +148,27 @@ export class MissionManager {
     const fp = this.pickup;
 
     let dest = DISTRICTS.find((d) => d.name === fromName) ?? DISTRICTS[0];
-    let bestDist = -1;
-    for (let tries = 0; tries < 40; tries++) {
+    let foundInRange = false;
+    for (let tries = 0; tries < 40 && !foundInRange; tries++) {
       const cand = DISTRICTS[Math.floor(this.rnd() * DISTRICTS.length)];
       if (cand.name === fromName) continue;
       const cp = { x: lonToWorldX(cand.lon) + 10, y: latToWorldZ(cand.lat) + 16 };
       const d = Math.hypot(cp.x - fp.x, cp.y - fp.y);
       if (d >= 400 && d <= 1800) {
         dest = cand;
-        bestDist = d;
-        break;
+        foundInRange = true;
       }
-      if (d > bestDist) {
-        bestDist = d;
-        dest = cand;
+    }
+    if (!foundInRange) {
+      // Legacy fallback: farthest district overall from the pickup point.
+      let farthest = -1;
+      for (const cand of DISTRICTS) {
+        const cp = { x: lonToWorldX(cand.lon) + 10, y: latToWorldZ(cand.lat) + 16 };
+        const d = Math.hypot(cp.x - fp.x, cp.y - fp.y);
+        if (d > farthest) {
+          farthest = d;
+          dest = cand;
+        }
       }
     }
     this.toName = dest.name;

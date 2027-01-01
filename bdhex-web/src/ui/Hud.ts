@@ -69,7 +69,7 @@ export class Hud {
     const minimapWrap = document.createElement('div');
     minimapWrap.className = 'minimap-wrap';
     minimapWrap.title = t('minimapTitle', locale);
-    minimapWrap.innerHTML = `<canvas id="minimap" width="170" height="200" aria-label="${t('minimapTitle', locale)}"></canvas>`;
+    minimapWrap.innerHTML = `<canvas id="minimap" width="340" height="400" aria-label="${t('minimapTitle', locale)}"></canvas>`;
     minimapWrap.addEventListener('click', () => minimapWrap.classList.toggle('expanded'));
     root.appendChild(minimapWrap);
 
@@ -134,6 +134,7 @@ export class Hud {
   private drawMinimap(px: number, pz: number, tx: number, tz: number, hasTarget: boolean): void {
     const ctx = this.mapCtx;
     if (!ctx) return;
+    ctx.setTransform(2, 0, 0, 2, 0, 0); // 340x400 backing, draw in 170x200 space
     const W = 170;
     const H = 200;
     const minLon = 88.0;
