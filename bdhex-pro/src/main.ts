@@ -50,13 +50,27 @@ async function main(): Promise<void> {
   const yieldFrame = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
   const quality = new Quality();
-  let engine: Engine;
-  try {
-    engine = new Engine(app, quality);
-  } catch {
-    loading.innerHTML = '<div>⚠️ এই ডিভাইসে WebGL2 নেই — গেম চলবে না।</div>';
+  let engine: Engine | null = null;
+  for (let attempt = 0; attempt < 3 && !engine; attempt++) {
+    try {
+      engine = new Engine(app, quality);
+    } catch {
+      // GPU contexts can be temporarily exhausted (other tabs, a just-
+      // lost context) — wait for GC/reset and retry before giving up.
+      setStatus('GPU ব্যস্ত… আবার চেষ্টা হচ্ছে…');
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+  if (!engine) {
+    loading.innerHTML = `
+      <div>⚠️ GPU এখন WebGL2 দিতে পারছে না।</div>
+      <div class="sub">অন্য ট্যাব/গেম বন্ধ করে আবার চেষ্টা করো।</div>
+      <button type="button" class="start-btn" id="gpu-retry">🔄 আবার চেষ্টা</button>`;
+    const retryBtn = loading.querySelector('#gpu-retry');
+    retryBtn?.addEventListener('click', () => location.reload());
     return;
   }
+  engine.initEnvironmentSoon();
   const scene = engine.scene;
   const camera = engine.camera;
 

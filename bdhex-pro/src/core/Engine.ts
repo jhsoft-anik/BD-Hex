@@ -17,8 +17,12 @@ export class Engine {
 
   constructor(container: HTMLElement, quality: Quality) {
     this.container = container;
+    // Probe without leaking a context: browsers cap live WebGL contexts
+    // (~16), and an unreleased probe can make the real renderer fail.
     const probe = document.createElement('canvas');
-    if (!probe.getContext('webgl2')) throw new Error('WebGL2 unavailable');
+    const probeGl = probe.getContext('webgl2');
+    if (!probeGl) throw new Error('WebGL2 unavailable');
+    probeGl.getExtension('WEBGL_lose_context')?.loseContext();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.65;
@@ -34,10 +38,9 @@ export class Engine {
 
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.5, 5000);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.45;
-    pmrem.dispose();
+    // PMREM generation is heavy synchronous GPU work at boot (a known
+    // first-frame timeout trigger on weak/software GPUs). Defer it
+    // until after first frames via initEnvironmentSoon().
 
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
@@ -63,6 +66,20 @@ export class Engine {
 
   setExposure(v: number): void {
     this.renderer.toneMappingExposure = v;
+  }
+
+  /** Build the PMREM environment once, off the boot critical path. */
+  initEnvironmentSoon(): void {
+    setTimeout(() => {
+      try {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        this.scene.environmentIntensity = 0.45;
+        pmrem.dispose();
+      } catch {
+        /* environment is decorative; renderer keeps working without it */
+      }
+    }, 1200);
   }
 
   render(): void {
