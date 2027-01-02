@@ -1,0 +1,70 @@
+name: Build BD Hex Pro Web
+
+on:
+  push:
+    branches:
+      - game/professional-web
+      - main
+    paths:
+      - 'bdhex-pro/**'
+      - '.github/workflows/build-pro-web.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-pro-web-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-pro-web:
+    name: Build BD Hex Pro (web)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: bdhex-pro/package-lock.json
+
+      - name: Install & build
+        working-directory: bdhex-pro
+        run: |
+          npm ci
+          npm run build
+
+      - name: Package dist zip & version
+        run: |
+          VERSION_NAME="0.4.${{ github.run_number }}"
+          TAG_NAME="v${VERSION_NAME}-pro"
+          echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
+          mkdir -p release-web
+          (cd bdhex-pro/dist && zip -qr "../../release-web/BDHex-${TAG_NAME}-web.zip" .)
+          COMMITS=$(git log -n 4 --no-merges --pretty=format:"- %s" 2>/dev/null | cut -c1-90 || true)
+          printf "**BD Hex Pro %s** (Build #%s)\n\n**নতুন আপডেট:**\n%s\n\nWeb build: unzip dist and serve statically, or open via any static host.\n" "$TAG_NAME" "${{ github.run_number }}" "$COMMITS" > release_notes.md
+          ls -lh release-web/
+
+      - name: Upload web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BDHex-${{ env.TAG_NAME }}-web
+          path: release-web/BDHex-${{ env.TAG_NAME }}-web.zip
+          retention-days: 30
+
+      - name: Publish GitHub Release with web zip
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: "BD Hex Pro ${{ env.TAG_NAME }}"
+          body_path: release_notes.md
+          files: release-web/BDHex-${{ env.TAG_NAME }}-web.zip
+          draft: false
+          prerelease: true
